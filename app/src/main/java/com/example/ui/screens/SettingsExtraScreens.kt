@@ -101,34 +101,109 @@ fun PengaturanMenuScreen(viewModel: PosViewModel) {
     val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    val optionalScreens = remember { AppScreen.entries.filter { !it.isCore } }
-    val enabledKeys = remember(settings.visibleMenuKeys) {
-        if (settings.visibleMenuKeys == "ALL") optionalScreens.map { it.menuKey }.toSet()
-        else settings.visibleMenuKeys.split(",").filter { it.isNotBlank() }.toSet()
+    val roles = remember { listOf("KASIR" to "Kasir", "ADMIN" to "Admin", "OWNER" to "Owner") }
+    var selectedRole by remember { mutableStateOf("KASIR") }
+
+    val allScreens = remember { AppScreen.entries.toList() }
+    val enabledKeys = remember(selectedRole, settings) {
+        com.example.ui.navigation.RoleMenuDefaults.resolveEnabledKeys(selectedRole, settings)
+    }
+
+    fun saveRoleKeys(nextKeys: Set<String>) {
+        val value = if (nextKeys.size >= allScreens.size) "ALL" else nextKeys.joinToString(",")
+        scope.launch {
+            viewModel.repo.updateStoreSettings { cur ->
+                when (selectedRole) {
+                    "OWNER" -> cur.copy(ownerMenuKeys = value)
+                    "ADMIN" -> cur.copy(adminMenuKeys = value)
+                    else -> cur.copy(kasirMenuKeys = value)
+                }
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(14.dp)) {
-        SectionHeader("Pengaturan Menu", "Aktifkan atau sembunyikan modul menu di laci navigasi")
-        Spacer(Modifier.height(8.dp))
+        SectionHeader(
+            "Konfigurasi Menu per Role",
+            "Atur akses menu secara terpisah untuk Kasir, Admin, dan Owner"
+        )
+        Spacer(Modifier.height(10.dp))
+
+        TabRow(selectedTabIndex = roles.indexOfFirst { it.first == selectedRole }.coerceAtLeast(0)) {
+            roles.forEach { (roleKey, label) ->
+                Tab(
+                    selected = selectedRole == roleKey,
+                    onClick = { selectedRole = roleKey },
+                    text = { Text(label, fontWeight = FontWeight.SemiBold) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    saveRoleKeys(allScreens.map { it.menuKey }.toSet())
+                    viewModel.emitMessage("Semua menu diaktifkan untuk $selectedRole")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Aktifkan Semua")
+            }
+            OutlinedButton(
+                onClick = {
+                    val def = com.example.ui.navigation.RoleMenuDefaults.defaultForRole(selectedRole)
+                    scope.launch {
+                        viewModel.repo.updateStoreSettings { cur ->
+                            when (selectedRole) {
+                                "OWNER" -> cur.copy(ownerMenuKeys = def)
+                                "ADMIN" -> cur.copy(adminMenuKeys = def)
+                                else -> cur.copy(kasirMenuKeys = def)
+                            }
+                        }
+                        viewModel.emitMessage("Menu $selectedRole dikembalikan ke default")
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Default $selectedRole")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(optionalScreens, key = { it.route }) { screen ->
-                val isEnabled = enabledKeys.contains(screen.menuKey)
-                Card(shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            items(allScreens, key = { it.route }) { screen ->
+                val isLocked = screen == AppScreen.PENJUALAN || (selectedRole == "OWNER" && screen == AppScreen.PENGATURAN_MENU)
+                val isEnabled = isLocked || enabledKeys.contains(screen.menuKey)
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text(screen.title, fontWeight = FontWeight.SemiBold)
-                            Text(screen.group.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (isLocked) "${screen.group.title} • Wajib Aktif" else screen.group.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Switch(
                             checked = isEnabled,
+                            enabled = !isLocked,
                             onCheckedChange = { checked ->
                                 val next = enabledKeys.toMutableSet()
                                 if (checked) next.add(screen.menuKey) else next.remove(screen.menuKey)
-                                scope.launch {
-                                    viewModel.repo.updateStoreSettings {
-                                        it.copy(visibleMenuKeys = next.joinToString(","))
-                                    }
-                                }
+                                saveRoleKeys(next)
                             }
                         )
                     }

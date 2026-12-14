@@ -104,9 +104,15 @@ private fun KasirMainShell(
         }
     }
 
-    val enabledKeys = remember(settings.visibleMenuKeys) {
-        if (settings.visibleMenuKeys == "ALL") null
-        else settings.visibleMenuKeys.split(",").filter { it.isNotBlank() }.toSet()
+    val activeRole = currentOperator?.role ?: "KASIR"
+    val enabledKeys = remember(activeRole, settings) {
+        com.example.ui.navigation.RoleMenuDefaults.resolveEnabledKeys(activeRole, settings)
+    }
+
+    LaunchedEffect(activeRole, enabledKeys) {
+        if (!enabledKeys.contains(currentScreen.menuKey)) {
+            currentScreen = AppScreen.PENJUALAN
+        }
     }
 
     ModalNavigationDrawer(
@@ -151,7 +157,7 @@ private fun KasirMainShell(
                 ) {
                     MenuGroup.entries.forEach { group ->
                         val itemsInGroup = AppScreen.entries.filter { screen ->
-                            screen.group == group && (screen.isCore || enabledKeys == null || enabledKeys.contains(screen.menuKey))
+                            screen.group == group && enabledKeys.contains(screen.menuKey)
                         }
                         if (itemsInGroup.isNotEmpty()) {
                             item(key = "hdr_${group.name}") {
@@ -248,21 +254,24 @@ private fun KasirMainShell(
                 )
             },
             bottomBar = {
-                NavigationBar {
-                    val quickTabs = listOf(
-                        Triple(AppScreen.PENJUALAN, "Kasir", Icons.Default.PointOfSale),
-                        Triple(AppScreen.DATA_PRODUK, "Produk", Icons.Default.Inventory2),
-                        Triple(AppScreen.CASHBOX, "Keuangan", Icons.Default.AccountBalanceWallet),
-                        Triple(AppScreen.LAPORAN_HARIAN, "Laporan", Icons.Default.Assessment)
-                    )
-                    quickTabs.forEach { (screen, label, icon) ->
-                        NavigationBarItem(
-                            selected = currentScreen == screen,
-                            onClick = { currentScreen = screen },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("bottom_tab_${screen.route}")
-                        )
+                val quickTabs = listOf(
+                    Triple(AppScreen.PENJUALAN, "Kasir", Icons.Default.PointOfSale),
+                    Triple(AppScreen.DATA_PRODUK, "Produk", Icons.Default.Inventory2),
+                    Triple(AppScreen.CASHBOX, "Keuangan", Icons.Default.AccountBalanceWallet),
+                    Triple(AppScreen.LAPORAN_HARIAN, "Laporan", Icons.Default.Assessment)
+                ).filter { (screen, _, _) -> enabledKeys.contains(screen.menuKey) }
+
+                if (quickTabs.size > 1) {
+                    NavigationBar {
+                        quickTabs.forEach { (screen, label, icon) ->
+                            NavigationBarItem(
+                                selected = currentScreen == screen,
+                                onClick = { currentScreen = screen },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("bottom_tab_${screen.route}")
+                            )
+                        }
                     }
                 }
             }

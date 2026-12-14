@@ -1,5 +1,7 @@
 package com.example.ui.navigation
 
+import com.example.data.local.StoreSettingsEntity
+
 enum class MenuGroup(val title: String) {
     TRANSAKSI_PRODUK("Transaksi Produk"),
     TRANSAKSI_KEUANGAN("Transaksi Keuangan"),
@@ -9,6 +11,54 @@ enum class MenuGroup(val title: String) {
     KEUANGAN("Keuangan"),
     LAPORAN_UMUM("Laporan Umum"),
     PENGATURAN("Pengaturan")
+}
+
+object RoleMenuDefaults {
+    const val OWNER_DEFAULT = "ALL"
+    const val ADMIN_DEFAULT = "ALL"
+    val KASIR_DEFAULT = listOf(
+        "penjualan",
+        "retur_penjualan",
+        "pengeluaran_umum",
+        "piutang",
+        "data_produk",
+        "data_stok",
+        "data_customer",
+        "cashbox",
+        "arus_uang",
+        "laporan_harian",
+        "pengaturan_printer",
+        "pengaturan_mode",
+        "pengaturan_password",
+        "about"
+    ).joinToString(",")
+
+    fun defaultForRole(role: String): String = when (role.uppercase()) {
+        "OWNER" -> OWNER_DEFAULT
+        "ADMIN" -> ADMIN_DEFAULT
+        else -> KASIR_DEFAULT
+    }
+
+    fun rawKeysForRole(role: String, settings: StoreSettingsEntity): String = when (role.uppercase()) {
+        "OWNER" -> settings.ownerMenuKeys
+        "ADMIN" -> settings.adminMenuKeys
+        else -> settings.kasirMenuKeys
+    }
+
+    fun resolveEnabledKeys(role: String, settings: StoreSettingsEntity): Set<String> {
+        val raw = rawKeysForRole(role, settings)
+        val keys = if (raw == "ALL") {
+            AppScreen.entries.map { it.menuKey }.toMutableSet()
+        } else {
+            raw.split(",").filter { it.isNotBlank() }.toMutableSet()
+        }
+        // Always keep POS screen available, and Menu Settings available for OWNER
+        keys.add(AppScreen.PENJUALAN.menuKey)
+        if (role.uppercase() == "OWNER") {
+            keys.add(AppScreen.PENGATURAN_MENU.menuKey)
+        }
+        return keys
+    }
 }
 
 enum class AppScreen(
@@ -73,6 +123,10 @@ enum class AppScreen(
     ABOUT("about", "About", MenuGroup.PENGATURAN, "about"),
     RESET_DATA("reset_data", "Reset Data", MenuGroup.PENGATURAN, "reset_data"),
     TRANSFER_DATA("transfer_data", "Transfer Data", MenuGroup.PENGATURAN, "transfer_data");
+
+    fun isVisibleForRole(role: String, settings: StoreSettingsEntity): Boolean {
+        return RoleMenuDefaults.resolveEnabledKeys(role, settings).contains(menuKey)
+    }
 
     companion object {
         fun fromRoute(route: String?): AppScreen =

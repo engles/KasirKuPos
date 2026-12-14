@@ -400,6 +400,34 @@ fun ReceiptPreviewDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
+                            onClick = { com.example.util.ReceiptPdfHelper.printReceiptPdf(context, settings, sale, preview.items) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("print_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cetak PDF")
+                        }
+                        FilledTonalButton(
+                            onClick = { com.example.util.ReceiptPdfHelper.shareReceiptPdf(context, settings, sale, preview.items) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("share_pdf_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Bagikan PDF")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
                             onClick = { ReceiptShareHelper.sendToWhatsApp(context, targetPhone, receiptText) },
                             modifier = Modifier
                                 .weight(1f)
