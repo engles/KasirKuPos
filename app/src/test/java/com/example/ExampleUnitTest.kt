@@ -1,16 +1,20 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.util.formatRupiah
+import com.example.util.normalizePhoneForWhatsApp
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
   @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
+  fun formatRupiah_formatsPositiveAndNegativeCorrectly() {
+    assertEquals("Rp 15.000", formatRupiah(15000L))
+    assertEquals("-Rp 5.000", formatRupiah(-5000L))
+  }
+
+  @Test
+  fun normalizePhoneForWhatsApp_convertsIndonesianLeadingZero() {
+    assertEquals("6281234567890", normalizePhoneForWhatsApp("0812-3456-7890"))
+    assertEquals("6281234567890", normalizePhoneForWhatsApp("81234567890"))
   }
 }
