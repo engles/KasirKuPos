@@ -21,7 +21,6 @@ object ReceiptShareHelper {
         if (settings.address.isNotBlank()) appendLine("${settings.address}, ${settings.city}")
         if (settings.phone.isNotBlank()) appendLine("Telp: ${settings.phone}")
         appendLine("--------------------------------")
-        appendLine("No. Antrian : *${sale.queueNumber}*")
         appendLine("No. Nota    : ${sale.invoiceNo}")
         appendLine("Tanggal     : ${formatDateTime(sale.timestamp)}")
         appendLine("Kasir       : ${sale.operatorName}")
@@ -38,7 +37,6 @@ object ReceiptShareHelper {
         appendLine("*TOTAL   : ${formatRupiah(sale.total)}*")
         appendLine("Bayar (${sale.paymentMethod}) : ${formatRupiah(sale.paidAmount)}")
         appendLine("Kembali  : ${formatRupiah(sale.changeAmount)}")
-        appendLine("Status   : ${sale.status}")
         if (settings.receiptFooter.isNotBlank()) {
             appendLine("--------------------------------")
             appendLine(settings.receiptFooter)

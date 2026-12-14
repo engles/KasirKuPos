@@ -34,25 +34,34 @@ object ReceiptPdfHelper {
         sale: SaleEntity,
         items: List<SaleItemEntity>
     ): File {
-        val pageWidth = 320
-        val margin = 18f
+        val is80mm = settings.paperWidthMm >= 80
+        // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt, 80mm ≈ 227 pt
+        val pageWidth = if (is80mm) 227 else 164
+        val margin = if (is80mm) 11f else 8f
         val contentWidth = pageWidth - margin * 2
+        val maxChars = if (is80mm) 36 else 26
+
+        val titleSize = if (is80mm) 10.5f else 8.8f
+        val smallSize = if (is80mm) 7.0f else 5.8f
+        val bodySize = if (is80mm) 7.5f else 6.2f
+        val boldTotalSize = if (is80mm) 8.4f else 7.0f
+        val lineStep = if (is80mm) 11.0f else 9.2f
 
         val receiptLogo = loadBitmap(settings.receiptLogoPath)
         val signatureBmp = loadBitmap(settings.signaturePath)
         val footerLines = if (settings.receiptFooter.isNotBlank()) settings.receiptFooter.lines() else emptyList()
 
         // Estimate required page height dynamically
-        var estimatedHeight = 250
-        if (receiptLogo != null) estimatedHeight += 64
-        if (settings.address.isNotBlank()) estimatedHeight += 16
-        if (settings.phone.isNotBlank()) estimatedHeight += 14
-        estimatedHeight += items.size * 30
-        if (sale.discountAmount > 0L) estimatedHeight += 14
-        if (sale.taxAmount > 0L) estimatedHeight += 14
-        if (signatureBmp != null) estimatedHeight += 62
-        estimatedHeight += footerLines.size * 14 + 40
-        val pageHeight = estimatedHeight.coerceAtLeast(420)
+        var estimatedHeight = if (is80mm) 185 else 155
+        if (receiptLogo != null) estimatedHeight += if (is80mm) 52 else 42
+        if (settings.address.isNotBlank()) estimatedHeight += 12
+        if (settings.phone.isNotBlank()) estimatedHeight += 12
+        estimatedHeight += items.size * (if (is80mm) 24 else 20)
+        if (sale.discountAmount > 0L) estimatedHeight += 12
+        if (sale.taxAmount > 0L) estimatedHeight += 12
+        if (signatureBmp != null) estimatedHeight += if (is80mm) 52 else 42
+        estimatedHeight += footerLines.size * 11 + 30
+        val pageHeight = estimatedHeight.coerceAtLeast(if (is80mm) 280 else 230)
 
         val pdf = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
@@ -61,114 +70,102 @@ object ReceiptPdfHelper {
 
         val centerBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 12f
+            textSize = titleSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val centerSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.DKGRAY
-            textSize = 8.5f
+            textSize = smallSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
         val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 8.8f
+            textSize = bodySize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.LEFT
         }
         val leftBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 9.2f
+            textSize = bodySize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.LEFT
         }
         val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 8.8f
+            textSize = bodySize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.RIGHT
         }
         val rightBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 9.8f
+            textSize = boldTotalSize
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
         val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.GRAY
-            strokeWidth = 0.8f
-            pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
+            strokeWidth = 0.7f
+            pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
         }
 
-        var y = 22f
+        var y = if (is80mm) 16f else 13f
         val centerX = pageWidth / 2f
 
         // Receipt Logo
         if (receiptLogo != null) {
-            val maxH = 48f
-            val ratio = (maxH / receiptLogo.height.coerceAtLeast(1)).coerceAtMost(140f / receiptLogo.width.coerceAtLeast(1))
+            val maxH = if (is80mm) 38f else 30f
+            val maxW = contentWidth * 0.6f
+            val ratio = (maxH / receiptLogo.height.coerceAtLeast(1)).coerceAtMost(maxW / receiptLogo.width.coerceAtLeast(1))
             val w = receiptLogo.width * ratio
             val h = receiptLogo.height * ratio
             val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
             canvas.drawBitmap(receiptLogo, null, dest, null)
-            y += h + 10f
+            y += h + 8f
         }
 
         // Store Header
-        canvas.drawText(settings.storeName.uppercase(), centerX, y, centerBoldPaint)
-        y += 13f
+        canvas.drawText(settings.storeName.uppercase().take(maxChars), centerX, y, centerBoldPaint)
+        y += lineStep
         if (settings.address.isNotBlank()) {
-            canvas.drawText("${settings.address}, ${settings.city}".take(42), centerX, y, centerSmallPaint)
-            y += 11f
+            canvas.drawText("${settings.address}, ${settings.city}".take(maxChars + 4), centerX, y, centerSmallPaint)
+            y += lineStep * 0.85f
         }
         if (settings.phone.isNotBlank()) {
-            canvas.drawText("Telp: ${settings.phone}", centerX, y, centerSmallPaint)
-            y += 11f
+            canvas.drawText("Telp: ${settings.phone}".take(maxChars), centerX, y, centerSmallPaint)
+            y += lineStep * 0.85f
         }
 
-        y += 4f
+        y += 3f
         canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += 12f
-
-        // Queue Badge
-        val badgeRect = RectF(centerX - 80f, y - 4f, centerX + 80f, y + 18f)
-        val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B6E4F") }
-        val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 10f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawRoundRect(badgeRect, 5f, 5f, badgeBg)
-        canvas.drawText("ANTRIAN: ${sale.queueNumber}", centerX, y + 10.5f, badgeText)
-        y += 28f
+        y += lineStep
 
         fun drawTwoCol(left: String, right: String, bold: Boolean = false) {
             canvas.drawText(left, margin, y, if (bold) leftBoldPaint else leftPaint)
             canvas.drawText(right, margin + contentWidth, y, if (bold) rightBoldPaint else rightPaint)
-            y += 13f
+            y += lineStep
         }
 
         drawTwoCol("No. Nota", sale.invoiceNo)
         drawTwoCol("Tanggal", formatDateTime(sale.timestamp))
-        drawTwoCol("Kasir", sale.operatorName)
-        drawTwoCol("Pelanggan", "${sale.customerName} (${sale.priceLevelName})".take(30))
+        drawTwoCol("Kasir", sale.operatorName.take(maxChars - 8))
+        drawTwoCol("Pelanggan", "${sale.customerName} (${sale.priceLevelName})".take(maxChars - 10))
 
         y += 2f
         canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += 12f
+        y += lineStep
 
         // Line items
         items.forEach { item ->
-            canvas.drawText(item.productName.take(36), margin, y, leftBoldPaint)
-            y += 12f
+            canvas.drawText(item.productName.take(maxChars), margin, y, leftBoldPaint)
+            y += lineStep * 0.9f
             drawTwoCol("  ${item.qty} x ${formatRupiah(item.unitPrice)}", formatRupiah(item.subtotal))
         }
 
         y += 2f
         canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += 13f
+        y += lineStep
 
         drawTwoCol("Subtotal", formatRupiah(sale.subtotal))
         if (sale.discountAmount > 0L) {
@@ -181,38 +178,82 @@ object ReceiptPdfHelper {
         drawTwoCol("TOTAL", formatRupiah(sale.total), bold = true)
         drawTwoCol("Bayar (${sale.paymentMethod})", formatRupiah(sale.paidAmount))
         drawTwoCol("Kembali", formatRupiah(sale.changeAmount))
-        drawTwoCol("Status", sale.status)
 
         // Signature
         if (signatureBmp != null) {
-            y += 6f
-            val maxH = 42f
-            val ratio = (maxH / signatureBmp.height.coerceAtLeast(1)).coerceAtMost(120f / signatureBmp.width.coerceAtLeast(1))
+            y += 5f
+            val maxH = if (is80mm) 34f else 26f
+            val maxW = contentWidth * 0.55f
+            val ratio = (maxH / signatureBmp.height.coerceAtLeast(1)).coerceAtMost(maxW / signatureBmp.width.coerceAtLeast(1))
             val w = signatureBmp.width * ratio
             val h = signatureBmp.height * ratio
             val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
             canvas.drawBitmap(signatureBmp, null, dest, null)
-            y += h + 8f
+            y += h + 6f
         }
 
         if (footerLines.isNotEmpty()) {
-            y += 4f
+            y += 3f
             canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-            y += 13f
+            y += lineStep
             footerLines.forEach { line ->
-                canvas.drawText(line.take(44), centerX, y, centerSmallPaint)
-                y += 12f
+                canvas.drawText(line.take(maxChars + 6), centerX, y, centerSmallPaint)
+                y += lineStep * 0.85f
             }
         }
 
         pdf.finishPage(page)
 
-        val outFile = File(context.cacheDir, "nota_${sale.invoiceNo}.pdf")
+        val outFile = File(context.cacheDir, "nota_${sale.invoiceNo}_${settings.paperWidthMm}mm.pdf")
         FileOutputStream(outFile).use { fos ->
             pdf.writeTo(fos)
         }
         pdf.close()
         return outFile
+    }
+
+    fun printTestPdf(context: Context, settings: StoreSettingsEntity) {
+        val sampleSale = SaleEntity(
+            id = 0L,
+            invoiceNo = "TEST-${settings.paperWidthMm}MM",
+            queueNumber = "",
+            customerId = null,
+            customerName = "Pelanggan Contoh",
+            priceLevelName = "Umum",
+            subtotal = 30000L,
+            discountAmount = 0L,
+            taxAmount = 0L,
+            total = 30000L,
+            paidAmount = 50000L,
+            changeAmount = 20000L,
+            paymentMethod = "TUNAI",
+            cashboxId = 1L,
+            operatorName = "Kasir",
+            status = "SELESAI"
+        )
+        val sampleItems = listOf(
+            SaleItemEntity(
+                saleId = 0L,
+                productId = 1L,
+                productName = "Tes Cetak Nota PDF (${settings.paperWidthMm}mm)",
+                barcode = "899000000001",
+                qty = 1,
+                unitPrice = 18000L,
+                costPrice = 11000L,
+                subtotal = 18000L
+            ),
+            SaleItemEntity(
+                saleId = 0L,
+                productId = 2L,
+                productName = "Contoh Produk 2",
+                barcode = "899000000002",
+                qty = 3,
+                unitPrice = 4000L,
+                costPrice = 2200L,
+                subtotal = 12000L
+            )
+        )
+        printReceiptPdf(context, settings, sampleSale, sampleItems)
     }
 
     fun printReceiptPdf(
@@ -229,7 +270,18 @@ object ReceiptPdfHelper {
                 return
             }
 
-            val jobName = "Nota_${sale.invoiceNo}"
+            val is80mm = settings.paperWidthMm >= 80
+            val mediaSize = if (is80mm) {
+                PrintAttributes.MediaSize("THERMAL_80MM", "Thermal 80mm", 3150, 11000)
+            } else {
+                PrintAttributes.MediaSize("THERMAL_58MM", "Thermal 58mm", 2283, 11000)
+            }
+            val printAttributes = PrintAttributes.Builder()
+                .setMediaSize(mediaSize)
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                .build()
+
+            val jobName = "Nota_${sale.invoiceNo}_${settings.paperWidthMm}mm"
             val adapter = object : PrintDocumentAdapter() {
                 override fun onLayout(
                     oldAttributes: PrintAttributes?,
@@ -268,7 +320,7 @@ object ReceiptPdfHelper {
                 }
             }
 
-            printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+            printManager.print(jobName, adapter, printAttributes)
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak PDF: ${e.message}", Toast.LENGTH_SHORT).show()
         }

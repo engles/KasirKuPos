@@ -139,12 +139,6 @@ object BluetoothPrinterManager {
         if (settings.phone.isNotBlank()) textLine("Telp: ${settings.phone}")
         textLine("-".repeat(width))
 
-        // Queue Number highlight
-        cmd(0x1D, 0x21, 0x11) // double width & height
-        textLine("ANTRIAN: ${sale.queueNumber}")
-        cmd(0x1D, 0x21, 0x00) // normal
-        textLine("-".repeat(width))
-
         // Metadata left align
         cmd(0x1B, 0x61, 0x00)
         textLine(twoCol("No:", sale.invoiceNo))

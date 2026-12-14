@@ -19,7 +19,6 @@ object RoleMenuDefaults {
     val KASIR_DEFAULT = listOf(
         "penjualan",
         "retur_penjualan",
-        "pengeluaran_umum",
         "piutang",
         "data_produk",
         "data_stok",

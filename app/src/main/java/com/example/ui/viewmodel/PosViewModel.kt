@@ -344,7 +344,13 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun canEditCashflow(): Boolean = canRoleEditCashflow(currentOperator.value?.role)
+
     fun recordCashTransaction(cashboxId: Long, isIncome: Boolean, category: String, amount: Long, description: String) {
+        if (!canEditCashflow()) {
+            emitMessage("Akses ditolak: User Kasir tidak dapat mengedit cashflow")
+            return
+        }
         viewModelScope.launch {
             val opName = currentOperator.value?.name ?: "Admin"
             repo.recordCashTransaction(cashboxId, isIncome, category, amount, description, opName)
@@ -353,10 +359,25 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun transferBalance(fromId: Long, toId: Long, amount: Long, note: String) {
+        if (!canEditCashflow()) {
+            emitMessage("Akses ditolak: User Kasir tidak dapat mengedit cashflow")
+            return
+        }
         viewModelScope.launch {
             val opName = currentOperator.value?.name ?: "Admin"
             repo.transferCashboxBalance(fromId, toId, amount, note, opName)
             emitMessage("Pemindahan saldo berhasil")
+        }
+    }
+
+    fun saveCashbox(cashbox: CashboxEntity) {
+        if (!canEditCashflow()) {
+            emitMessage("Akses ditolak: User Kasir tidak dapat mengedit cashflow")
+            return
+        }
+        viewModelScope.launch {
+            repo.saveCashbox(cashbox)
+            emitMessage("Cashbox ${cashbox.name} disimpan")
         }
     }
 
@@ -373,5 +394,10 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             repo.adjustStock(product, type, qty, note)
             emitMessage("Stok ${product.name} diperbarui")
         }
+    }
+
+    companion object {
+        fun canRoleEditCashflow(role: String?): Boolean =
+            !role.equals("KASIR", ignoreCase = true)
     }
 }

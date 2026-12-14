@@ -45,6 +45,8 @@ fun CashTransactionFormScreen(
 ) {
     val cashboxes by viewModel.cashboxes.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val isKasir = !PosViewModel.canRoleEditCashflow(currentOperator?.role)
 
     var selectedCashboxId by remember(cashboxes) { mutableStateOf(cashboxes.firstOrNull()?.id ?: 1L) }
     var amountText by remember { mutableStateOf("") }
@@ -55,57 +57,81 @@ fun CashTransactionFormScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title, subtitle)
-                Text(if (isIncome) "Masuk ke Cashbox:" else "Ambil dari Cashbox:", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cashboxes.forEach { box ->
-                        FilterChip(
-                            selected = selectedCashboxId == box.id,
-                            onClick = { selectedCashboxId = box.id },
-                            label = { Text("${box.name} (${formatRupiah(box.balance)})") }
+        if (isKasir) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mode Baca Saja (Kasir)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(
+                            "User Kasir tidak memiliki izin untuk menambah atau mengedit cashflow ($title).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                    label = { Text("Nominal (Rp)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Keterangan / Keperluan") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        val amt = amountText.toLongOrNull() ?: 0L
-                        if (amt > 0L) {
-                            viewModel.recordCashTransaction(
-                                cashboxId = selectedCashboxId,
-                                isIncome = isIncome,
-                                category = categoryKey,
-                                amount = amt,
-                                description = description.ifBlank { title }
+            }
+        } else {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader(title, subtitle)
+                    Text(if (isIncome) "Masuk ke Cashbox:" else "Ambil dari Cashbox:", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        cashboxes.forEach { box ->
+                            FilterChip(
+                                selected = selectedCashboxId == box.id,
+                                onClick = { selectedCashboxId = box.id },
+                                label = { Text("${box.name} (${formatRupiah(box.balance)})") }
                             )
-                            amountText = ""
-                            description = ""
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Icon(if (isIncome) Icons.Default.AddCircle else Icons.Default.RemoveCircle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Simpan $title")
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Nominal (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text("Keterangan / Keperluan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            val amt = amountText.toLongOrNull() ?: 0L
+                            if (amt > 0L) {
+                                viewModel.recordCashTransaction(
+                                    cashboxId = selectedCashboxId,
+                                    isIncome = isIncome,
+                                    category = categoryKey,
+                                    amount = amt,
+                                    description = description.ifBlank { title }
+                                )
+                                amountText = ""
+                                description = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(if (isIncome) Icons.Default.AddCircle else Icons.Default.RemoveCircle, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Simpan $title")
+                    }
                 }
             }
         }
@@ -304,7 +330,8 @@ fun DebtReceivableScreen(
 @Composable
 fun CashboxScreen(viewModel: PosViewModel) {
     val cashboxes by viewModel.cashboxes.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val isKasir = !PosViewModel.canRoleEditCashflow(currentOperator?.role)
     var showForm by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CashboxEntity?>(null) }
 
@@ -312,8 +339,10 @@ fun CashboxScreen(viewModel: PosViewModel) {
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = { editing = null; showForm = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Tambah Cashbox")
+            if (!isKasir) {
+                FloatingActionButton(onClick = { editing = null; showForm = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Tambah Cashbox")
+                }
             }
         }
     ) { padding ->
@@ -324,6 +353,25 @@ fun CashboxScreen(viewModel: PosViewModel) {
                 icon = Icons.Default.AccountBalance,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (isKasir) {
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(
+                            "Mode baca saja: User Kasir tidak dapat mengubah Cashbox atau saldo.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(cashboxes, key = { it.id }) { box ->
@@ -335,7 +383,9 @@ fun CashboxScreen(viewModel: PosViewModel) {
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(formatRupiah(box.balance), fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
-                                IconButton(onClick = { editing = box; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
+                                if (!isKasir) {
+                                    IconButton(onClick = { editing = box; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
+                                }
                             }
                         }
                     }
@@ -344,7 +394,7 @@ fun CashboxScreen(viewModel: PosViewModel) {
         }
     }
 
-    if (showForm) {
+    if (showForm && !isKasir) {
         var name by remember(editing) { mutableStateOf(editing?.name ?: "") }
         var type by remember(editing) { mutableStateOf(editing?.type ?: "TUNAI") }
         var accNum by remember(editing) { mutableStateOf(editing?.accountNumber ?: "") }
@@ -368,17 +418,15 @@ fun CashboxScreen(viewModel: PosViewModel) {
             confirmButton = {
                 Button(onClick = {
                     if (name.isNotBlank()) {
-                        scope.launch {
-                            viewModel.repo.saveCashbox(
-                                CashboxEntity(
-                                    id = editing?.id ?: 0L,
-                                    name = name.trim(),
-                                    type = type,
-                                    balance = balText.toLongOrNull() ?: 0L,
-                                    accountNumber = accNum.trim()
-                                )
+                        viewModel.saveCashbox(
+                            CashboxEntity(
+                                id = editing?.id ?: 0L,
+                                name = name.trim(),
+                                type = type,
+                                balance = balText.toLongOrNull() ?: 0L,
+                                accountNumber = accNum.trim()
                             )
-                        }
+                        )
                         showForm = false
                     }
                 }) { Text("Simpan") }
@@ -450,6 +498,8 @@ fun ArusUangScreen(viewModel: PosViewModel) {
 fun PemindahanSaldoScreen(viewModel: PosViewModel) {
     val cashboxes by viewModel.cashboxes.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val isKasir = !PosViewModel.canRoleEditCashflow(currentOperator?.role)
 
     var fromId by remember(cashboxes) { mutableStateOf(cashboxes.firstOrNull()?.id ?: 1L) }
     var toId by remember(cashboxes) { mutableStateOf(cashboxes.getOrNull(1)?.id ?: (cashboxes.firstOrNull()?.id ?: 1L)) }
@@ -459,42 +509,66 @@ fun PemindahanSaldoScreen(viewModel: PosViewModel) {
     val transfers = remember(cashFlows) { cashFlows.filter { it.category == "PINDAH_SALDO" } }
 
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("Pemindahan Saldo", "Transfer dana antar akun Cashbox")
-                Text("Dari Cashbox Asal:", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cashboxes.forEach { box ->
-                        FilterChip(selected = fromId == box.id, onClick = { fromId = box.id }, label = { Text("${box.name} (${formatRupiah(box.balance)})") })
-                    }
-                }
-                Text("Ke Cashbox Tujuan:", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cashboxes.forEach { box ->
-                        FilterChip(selected = toId == box.id, onClick = { toId = box.id }, label = { Text(box.name) })
-                    }
-                }
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                    label = { Text("Nominal Transfer (Rp)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Catatan") }, modifier = Modifier.fillMaxWidth())
-                Button(
-                    enabled = fromId != toId && (amountText.toLongOrNull() ?: 0L) > 0L,
-                    onClick = {
-                        val amt = amountText.toLongOrNull() ?: 0L
-                        viewModel.transferBalance(fromId, toId, amt, note.ifBlank { "Pemindahan saldo" })
-                        amountText = ""
-                        note = ""
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+        if (isKasir) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.SwapHoriz, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Pindahkan Saldo")
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mode Baca Saja (Kasir)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(
+                            "User Kasir tidak memiliki izin untuk memindahkan saldo atau mengedit cashflow.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+        } else {
+            Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader("Pemindahan Saldo", "Transfer dana antar akun Cashbox")
+                    Text("Dari Cashbox Asal:", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        cashboxes.forEach { box ->
+                            FilterChip(selected = fromId == box.id, onClick = { fromId = box.id }, label = { Text("${box.name} (${formatRupiah(box.balance)})") })
+                        }
+                    }
+                    Text("Ke Cashbox Tujuan:", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        cashboxes.forEach { box ->
+                            FilterChip(selected = toId == box.id, onClick = { toId = box.id }, label = { Text(box.name) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Nominal Transfer (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Catatan") }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        enabled = fromId != toId && (amountText.toLongOrNull() ?: 0L) > 0L,
+                        onClick = {
+                            val amt = amountText.toLongOrNull() ?: 0L
+                            viewModel.transferBalance(fromId, toId, amt, note.ifBlank { "Pemindahan saldo" })
+                            amountText = ""
+                            note = ""
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Pindahkan Saldo")
+                    }
                 }
             }
         }

@@ -1,8 +1,12 @@
 package com.example
 
+import com.example.data.local.SaleEntity
+import com.example.data.local.SaleItemEntity
 import com.example.data.local.StoreSettingsEntity
 import com.example.ui.navigation.AppScreen
 import com.example.ui.navigation.RoleMenuDefaults
+import com.example.ui.viewmodel.PosViewModel
+import com.example.util.ReceiptShareHelper
 import com.example.util.formatRupiah
 import com.example.util.normalizePhoneForWhatsApp
 import org.junit.Assert.assertEquals
@@ -39,5 +43,55 @@ class ExampleUnitTest {
     assertFalse(adminKeys.contains(AppScreen.RESET_DATA.menuKey))
     assertFalse(kasirKeys.contains(AppScreen.DATA_PRODUK.menuKey))
     assertTrue(kasirKeys.contains(AppScreen.PENJUALAN.menuKey))
+  }
+
+  @Test
+  fun kasirRole_cannotEditCashflow() {
+    assertFalse(PosViewModel.canRoleEditCashflow("KASIR"))
+    assertFalse(PosViewModel.canRoleEditCashflow("kasir"))
+    assertTrue(PosViewModel.canRoleEditCashflow("OWNER"))
+    assertTrue(PosViewModel.canRoleEditCashflow("ADMIN"))
+    assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.PENGELUARAN_UMUM.menuKey))
+    assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.PEMINDAHAN_SALDO.menuKey))
+  }
+
+  @Test
+  fun receiptText_omitsQueueNumberAndStatus() {
+    val settings = StoreSettingsEntity(storeName = "Toko Uji")
+    val sale = SaleEntity(
+      invoiceNo = "INV-001",
+      queueNumber = "A099",
+      customerId = null,
+      customerName = "Budi",
+      priceLevelName = "Umum",
+      subtotal = 10000L,
+      discountAmount = 0L,
+      taxAmount = 0L,
+      total = 10000L,
+      paidAmount = 10000L,
+      changeAmount = 0L,
+      paymentMethod = "TUNAI",
+      cashboxId = 1L,
+      operatorName = "Kasir",
+      status = "LUNAS"
+    )
+    val items = listOf(
+      SaleItemEntity(
+        saleId = 1L,
+        productId = 1L,
+        productName = "Kopi Susu",
+        barcode = "123",
+        qty = 1,
+        unitPrice = 10000L,
+        costPrice = 6000L,
+        subtotal = 10000L
+      )
+    )
+    val text = ReceiptShareHelper.formatReceiptText(settings, sale, items)
+    assertFalse(text.contains("A099"))
+    assertFalse(text.contains("Antrian"))
+    assertFalse(text.contains("Status"))
+    assertTrue(text.contains("INV-001"))
+    assertTrue(text.contains("Kopi Susu"))
   }
 }

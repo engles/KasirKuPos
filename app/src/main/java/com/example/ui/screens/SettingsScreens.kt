@@ -279,6 +279,15 @@ fun PengaturanPrinterScreen(viewModel: PosViewModel) {
                         Text(if (hasBtPermission) "Scan Ulang" else "Izin Bluetooth")
                     }
                 }
+
+                FilledTonalButton(
+                    onClick = { com.example.util.ReceiptPdfHelper.printTestPdf(context, settings) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_print_pdf_btn")
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Tes Cetak Nota PDF (${settings.paperWidthMm}mm)")
+                }
             }
         }
 

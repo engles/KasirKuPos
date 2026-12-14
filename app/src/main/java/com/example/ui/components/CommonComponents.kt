@@ -275,21 +275,6 @@ fun ReceiptPreviewDialog(
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFCCCCCC))
 
-                            // Queue Number Badge
-                            Surface(
-                                color = Color(0xFF0B6E4F),
-                                contentColor = Color.White,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    "NO. ANTRIAN: ${sale.queueNumber}",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            Spacer(Modifier.height(8.dp))
                             ReceiptRow("No. Nota", sale.invoiceNo)
                             ReceiptRow("Tanggal", formatDateTime(sale.timestamp))
                             ReceiptRow("Kasir", sale.operatorName)
