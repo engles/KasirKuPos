@@ -242,7 +242,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showReceiptForSale(sale: SaleEntity) {
         viewModelScope.launch {
-            val items = saleItems.value.filter { it.saleId == sale.id }
+            val items = repo.getSaleItemsBySaleId(sale.id)
             _receiptPreview.value = ReceiptPreviewState(sale, items)
         }
     }

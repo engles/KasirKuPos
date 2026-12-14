@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.SaleEntity
+import com.example.data.local.SaleItemEntity
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatSummaryCard
@@ -38,12 +40,14 @@ import java.util.Locale
 @Composable
 fun LaporanHarianScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
+    val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
 
     val todaySales = remember(sales, todayKey) {
         sales.filter { formatDayKey(it.timestamp) == todayKey }
     }
+    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
     val todayExpenses = remember(cashFlows, todayKey) {
         cashFlows.filter {
             formatDayKey(it.timestamp) == todayKey &&
@@ -65,25 +69,17 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
             StatSummaryCard("Estimasi Bersih", formatRupiah(totalOmzet - todayExpenses), Icons.Default.AccountBalanceWallet, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
-        SectionHeader("Daftar Transaksi Hari Ini")
+        SectionHeader("Riwayat Transaksi Hari Ini", "Klik nota untuk cetak Bluetooth / PDF / WhatsApp")
         if (todaySales.isEmpty()) {
             EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Hari Ini", "Transaksi penjualan hari ini akan tampil di sini.")
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(todaySales, key = { it.id }) { s ->
-                    Card(
-                        onClick = { viewModel.showReceiptForSale(s) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Column {
-                                Text("${s.invoiceNo} (${s.queueNumber})", fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
-                                Text("${s.customerName} • ${s.paymentMethod} • ${formatDateTime(s.timestamp)}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(formatRupiah(s.total), fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
+                    SaleHistoryCard(
+                        sale = s,
+                        items = itemsBySale[s.id].orEmpty(),
+                        onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                    )
                 }
             }
         }
@@ -93,11 +89,13 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
 @Composable
 fun LaporanBulananScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
+    val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
 
     val monthKey = remember { formatMonthKey(System.currentTimeMillis()) }
     val monthSales = remember(sales, monthKey) { sales.filter { formatMonthKey(it.timestamp) == monthKey } }
+    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
     val monthPurchases = remember(purchases, monthKey) { purchases.filter { formatMonthKey(it.timestamp) == monthKey } }
     val monthExpenses = remember(cashFlows, monthKey) {
         cashFlows.filter {
@@ -117,26 +115,52 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
         grouped.toSortedMap().entries.toList().takeLast(10).map { it.key to it.value }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Laporan Bulanan", "Periode $monthKey")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSummaryCard("Penjualan Bulan Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
-            StatSummaryCard("Pembelian Stok", formatRupiah(totalBeli), Icons.Default.ShoppingCart, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SectionHeader("Laporan Bulanan", "Periode $monthKey")
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSummaryCard("Beban Operasional", formatRupiah(monthExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
-            StatSummaryCard("Arus Bersih", formatRupiah(totalOmzet - totalBeli - monthExpenses), Icons.Default.Analytics, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Penjualan Bulan Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pembelian Stok", formatRupiah(totalBeli), Icons.Default.ShoppingCart, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+            }
         }
-
-        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Grafik Omzet Harian (Bulan Ini)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                if (dailyBars.isEmpty()) {
-                    Text("Belum ada data penjualan bulan ini.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    SimpleBarChart(bars = dailyBars, modifier = Modifier.fillMaxWidth().height(170.dp))
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Beban Operasional", formatRupiah(monthExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
+                StatSummaryCard("Arus Bersih", formatRupiah(totalOmzet - totalBeli - monthExpenses), Icons.Default.Analytics, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            }
+        }
+        item {
+            Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Grafik Omzet Harian (Bulan Ini)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    if (dailyBars.isEmpty()) {
+                        Text("Belum ada data penjualan bulan ini.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        SimpleBarChart(bars = dailyBars, modifier = Modifier.fillMaxWidth().height(170.dp))
+                    }
                 }
+            }
+        }
+        item {
+            SectionHeader("Riwayat Transaksi Bulan Ini (${monthSales.size})", "Lengkap dengan rincian item per nota")
+        }
+        if (monthSales.isEmpty()) {
+            item {
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Bulan Ini", "Riwayat nota penjualan bulan ini akan muncul di sini.")
+            }
+        } else {
+            items(monthSales, key = { it.id }) { s ->
+                SaleHistoryCard(
+                    sale = s,
+                    items = itemsBySale[s.id].orEmpty(),
+                    onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                )
             }
         }
     }
@@ -145,10 +169,12 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
 @Composable
 fun LaporanTahunanScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
+    val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val yearKey = remember { formatYearKey(System.currentTimeMillis()) }
 
     val yearSales = remember(sales, yearKey) { sales.filter { formatYearKey(it.timestamp) == yearKey } }
+    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
     val yearPurchases = remember(purchases, yearKey) { purchases.filter { formatYearKey(it.timestamp) == yearKey } }
 
     val monthlyBars = remember(yearSales) {
@@ -162,17 +188,165 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Laporan Tahunan", "Tahun $yearKey")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSummaryCard("Omzet Tahunan", formatRupiah(yearSales.sumOf { it.total }), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
-            StatSummaryCard("Pembelian Tahunan", formatRupiah(yearPurchases.sumOf { it.total }), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            SectionHeader("Laporan Tahunan", "Tahun $yearKey")
         }
-        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Performa Penjualan 12 Bulan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                SimpleBarChart(bars = monthlyBars, modifier = Modifier.fillMaxWidth().height(180.dp))
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Omzet Tahunan", formatRupiah(yearSales.sumOf { it.total }), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pembelian Tahunan", formatRupiah(yearPurchases.sumOf { it.total }), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+            }
+        }
+        item {
+            Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Performa Penjualan 12 Bulan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    SimpleBarChart(bars = monthlyBars, modifier = Modifier.fillMaxWidth().height(180.dp))
+                }
+            }
+        }
+        item {
+            SectionHeader("Riwayat Transaksi Tahun Ini (${yearSales.size})", "Lengkap dengan rincian item per nota")
+        }
+        if (yearSales.isEmpty()) {
+            item {
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Tahun Ini", "Riwayat nota penjualan tahun ini akan muncul di sini.")
+            }
+        } else {
+            items(yearSales, key = { it.id }) { s ->
+                SaleHistoryCard(
+                    sale = s,
+                    items = itemsBySale[s.id].orEmpty(),
+                    onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaleHistoryCard(
+    sale: SaleEntity,
+    items: List<SaleItemEntity>,
+    onOpenReceipt: () -> Unit
+) {
+    Card(
+        onClick = onOpenReceipt,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(sale.invoiceNo, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                sale.queueNumber,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        "${sale.customerName} (${sale.priceLevelName}) • Kasir: ${sale.operatorName}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "${sale.paymentMethod} • ${sale.status} • ${formatDateTime(sale.timestamp)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    formatRupiah(sale.total),
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (items.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Rincian Item Nota (${items.sumOf { it.qty }} pcs):",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        items.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "• ${item.productName} (${item.qty} x ${formatRupiah(item.unitPrice)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    formatRupiah(item.subtotal),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            if (item.returnedQty > 0) {
+                                Text(
+                                    "   ↳ Diretur: ${item.returnedQty} pcs",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DangerRed
+                                )
+                            }
+                        }
+                        if (sale.discountAmount > 0L || sale.taxAmount > 0L) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            if (sale.discountAmount > 0L) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Diskon", style = MaterialTheme.typography.labelSmall)
+                                    Text("-${formatRupiah(sale.discountAmount)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily), color = DangerRed)
+                                }
+                            }
+                            if (sale.taxAmount > 0L) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Pajak", style = MaterialTheme.typography.labelSmall)
+                                    Text(formatRupiah(sale.taxAmount), style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FilledTonalButton(onClick = onOpenReceipt) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lihat / Cetak Nota")
+                }
             }
         }
     }

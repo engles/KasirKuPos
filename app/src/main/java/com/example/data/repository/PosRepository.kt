@@ -131,6 +131,7 @@ class PosRepository(private val db: AppDatabase) {
     suspend fun saveProduct(product: ProductEntity) = dao.insertProduct(product)
     suspend fun deleteProduct(product: ProductEntity) = dao.deleteProduct(product)
     suspend fun findProductByBarcode(barcode: String): ProductEntity? = dao.getProductByBarcode(barcode.trim())
+    suspend fun getSaleItemsBySaleId(saleId: Long): List<SaleItemEntity> = dao.getSaleItemsBySaleId(saleId)
 
     suspend fun saveDiscountPackage(pkg: DiscountPackageEntity) = dao.insertDiscountPackage(pkg)
     suspend fun deleteDiscountPackage(pkg: DiscountPackageEntity) = dao.deleteDiscountPackage(pkg)
