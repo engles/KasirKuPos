@@ -1,0 +1,377 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.*
+import com.example.data.repository.CartLineRequest
+import com.example.data.repository.PosRepository
+import com.example.data.repository.PurchaseLineRequest
+import com.example.util.BluetoothPrinterDevice
+import com.example.util.BluetoothPrinterManager
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+data class CartItemUi(
+    val product: ProductEntity,
+    val qty: Int,
+    val unitPrice: Long
+) {
+    val subtotal: Long get() = unitPrice * qty
+}
+
+data class ReceiptPreviewState(
+    val sale: SaleEntity,
+    val items: List<SaleItemEntity>
+)
+
+class PosViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = AppDatabase.getInstance(application)
+    val repo = PosRepository(db)
+
+    val categories = repo.categories.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val priceLevels = repo.priceLevels.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val productPrices = repo.productPrices.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val products = repo.products.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val discountPackages = repo.discountPackages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val stockMovements = repo.stockMovements.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val customers = repo.customers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val suppliers = repo.suppliers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val operators = repo.operators.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val cashboxes = repo.cashboxes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val cashFlows = repo.cashFlows.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sales = repo.sales.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val saleItems = repo.saleItems.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val purchases = repo.purchases.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val purchaseItems = repo.purchaseItems.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val returns = repo.returns.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val debtsReceivables = repo.debtsReceivables.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val storeSettings = repo.storeSettings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StoreSettingsEntity())
+
+    val currentOperator: StateFlow<OperatorEntity?> = combine(operators, storeSettings) { ops, settings ->
+        if (settings.currentOperatorId == 0L) null
+        else ops.firstOrNull { it.id == settings.currentOperatorId && it.isActive }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    // POS Cart State
+    private val _cart = MutableStateFlow<List<CartItemUi>>(emptyList())
+    val cart: StateFlow<List<CartItemUi>> = _cart.asStateFlow()
+
+    private val _selectedCustomerId = MutableStateFlow<Long?>(1L)
+    val selectedCustomerId: StateFlow<Long?> = _selectedCustomerId.asStateFlow()
+
+    private val _selectedPriceLevelId = MutableStateFlow(1L)
+    val selectedPriceLevelId: StateFlow<Long> = _selectedPriceLevelId.asStateFlow()
+
+    private val _selectedDiscountPkgId = MutableStateFlow<Long?>(null)
+    val selectedDiscountPkgId: StateFlow<Long?> = _selectedDiscountPkgId.asStateFlow()
+
+    private val _manualDiscount = MutableStateFlow(0L)
+    val manualDiscount: StateFlow<Long> = _manualDiscount.asStateFlow()
+
+    private val _receiptPreview = MutableStateFlow<ReceiptPreviewState?>(null)
+    val receiptPreview: StateFlow<ReceiptPreviewState?> = _receiptPreview.asStateFlow()
+
+    private val _pairedPrinters = MutableStateFlow<List<BluetoothPrinterDevice>>(emptyList())
+    val pairedPrinters: StateFlow<List<BluetoothPrinterDevice>> = _pairedPrinters.asStateFlow()
+
+    private val _isPrinting = MutableStateFlow(false)
+    val isPrinting: StateFlow<Boolean> = _isPrinting.asStateFlow()
+
+    private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
+
+    private val _isInitialized = MutableStateFlow(false)
+    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repo.seedIfNeeded()
+            _isInitialized.value = true
+        }
+    }
+
+    fun emitMessage(msg: String) {
+        _snackbarMessage.tryEmit(msg)
+    }
+
+    fun resolveUnitPrice(product: ProductEntity, priceLevelId: Long): Long {
+        val custom = productPrices.value.firstOrNull {
+            it.productId == product.id && it.priceLevelId == priceLevelId
+        }
+        if (custom != null) return custom.customPrice
+        val level = priceLevels.value.firstOrNull { it.id == priceLevelId }
+        val pct = level?.discountPercent ?: 0.0
+        return ((product.sellPrice * (100.0 - pct)) / 100.0).toLong().coerceAtLeast(0L)
+    }
+
+    fun selectCustomer(customer: CustomerEntity?) {
+        _selectedCustomerId.value = customer?.id
+        if (customer != null) {
+            selectPriceLevel(customer.priceLevelId)
+        }
+    }
+
+    fun selectPriceLevel(levelId: Long) {
+        _selectedPriceLevelId.value = levelId
+        // Re-price existing cart items according to newly selected price level
+        _cart.update { list ->
+            list.map { item ->
+                item.copy(unitPrice = resolveUnitPrice(item.product, levelId))
+            }
+        }
+    }
+
+    fun selectDiscountPackage(pkgId: Long?) {
+        _selectedDiscountPkgId.value = pkgId
+    }
+
+    fun setManualDiscount(amount: Long) {
+        _manualDiscount.value = amount.coerceAtLeast(0L)
+    }
+
+    fun addToCart(product: ProductEntity) {
+        if (product.stock <= 0) {
+            emitMessage("Stok ${product.name} habis!")
+            return
+        }
+        val levelId = _selectedPriceLevelId.value
+        val unitPrice = resolveUnitPrice(product, levelId)
+        _cart.update { current ->
+            val existing = current.firstOrNull { it.product.id == product.id }
+            if (existing != null) {
+                if (existing.qty + 1 > product.stock) {
+                    emitMessage("Stok ${product.name} hanya tersisa ${product.stock}")
+                    current
+                } else {
+                    current.map {
+                        if (it.product.id == product.id) it.copy(qty = it.qty + 1, unitPrice = unitPrice) else it
+                    }
+                }
+            } else {
+                current + CartItemUi(product = product, qty = 1, unitPrice = unitPrice)
+            }
+        }
+    }
+
+    fun updateCartQty(productId: Long, newQty: Int) {
+        _cart.update { current ->
+            if (newQty <= 0) {
+                current.filterNot { it.product.id == productId }
+            } else {
+                current.map { item ->
+                    if (item.product.id == productId) {
+                        val capped = newQty.coerceAtMost(item.product.stock.coerceAtLeast(1))
+                        if (newQty > item.product.stock) {
+                            emitMessage("Maksimal stok tersedia: ${item.product.stock}")
+                        }
+                        item.copy(qty = capped)
+                    } else item
+                }
+            }
+        }
+    }
+
+    fun clearCart() {
+        _cart.value = emptyList()
+        _manualDiscount.value = 0L
+        _selectedDiscountPkgId.value = null
+    }
+
+    fun scanBarcodeForSale(code: String) {
+        viewModelScope.launch {
+            val found = repo.findProductByBarcode(code)
+            if (found != null) {
+                addToCart(found)
+                emitMessage("Ditambahkan: ${found.name}")
+            } else {
+                emitMessage("Barcode '$code' tidak ditemukan di Data Produk")
+            }
+        }
+    }
+
+    fun checkoutSale(
+        paymentMethod: String,
+        cashboxId: Long,
+        paidAmount: Long,
+        notes: String
+    ) {
+        val currentCart = _cart.value
+        if (currentCart.isEmpty()) {
+            emitMessage("Keranjang masih kosong")
+            return
+        }
+        viewModelScope.launch {
+            val customer = customers.value.firstOrNull { it.id == _selectedCustomerId.value }
+            val priceLevelName = priceLevels.value.firstOrNull { it.id == _selectedPriceLevelId.value }?.name ?: "Umum"
+            val pkg = discountPackages.value.firstOrNull { it.id == _selectedDiscountPkgId.value }
+            val opName = currentOperator.value?.name ?: "Kasir"
+
+            val savedSale = repo.processSale(
+                lines = currentCart.map { CartLineRequest(it.product, it.qty, it.unitPrice) },
+                customer = customer,
+                priceLevelName = priceLevelName,
+                discountPackage = pkg,
+                manualDiscount = _manualDiscount.value,
+                paymentMethod = paymentMethod,
+                cashboxId = cashboxId,
+                paidAmount = paidAmount,
+                operatorName = opName,
+                notes = notes
+            )
+            val savedItems = currentCart.map {
+                SaleItemEntity(
+                    saleId = savedSale.id,
+                    productId = it.product.id,
+                    productName = it.product.name,
+                    barcode = it.product.barcode,
+                    qty = it.qty,
+                    unitPrice = it.unitPrice,
+                    costPrice = it.product.buyPrice,
+                    subtotal = it.subtotal
+                )
+            }
+            clearCart()
+            _receiptPreview.value = ReceiptPreviewState(savedSale, savedItems)
+
+            if (storeSettings.value.autoPrintReceipt && storeSettings.value.printerAddress.isNotBlank()) {
+                printReceipt(savedSale, savedItems)
+            }
+        }
+    }
+
+    fun showReceiptForSale(sale: SaleEntity) {
+        viewModelScope.launch {
+            val items = saleItems.value.filter { it.saleId == sale.id }
+            _receiptPreview.value = ReceiptPreviewState(sale, items)
+        }
+    }
+
+    fun dismissReceiptPreview() {
+        _receiptPreview.value = null
+    }
+
+    fun refreshPairedPrinters() {
+        _pairedPrinters.value = BluetoothPrinterManager.getPairedDevices(getApplication())
+    }
+
+    fun printReceipt(sale: SaleEntity, items: List<SaleItemEntity>) {
+        val settings = storeSettings.value
+        if (settings.printerAddress.isBlank()) {
+            emitMessage("Pilih printer Bluetooth terlebih dahulu di Pengaturan Printer")
+            return
+        }
+        viewModelScope.launch {
+            _isPrinting.value = true
+            val bytes = BluetoothPrinterManager.buildEscPosReceipt(settings, sale, items)
+            val result = BluetoothPrinterManager.printBytes(getApplication(), settings.printerAddress, bytes)
+            _isPrinting.value = false
+            result.onSuccess {
+                emitMessage("Struk berhasil dikirim ke ${settings.printerName}")
+            }.onFailure { err ->
+                emitMessage("Gagal cetak: ${err.message}")
+            }
+        }
+    }
+
+    fun testPrintBluetooth() {
+        val settings = storeSettings.value
+        if (settings.printerAddress.isBlank()) {
+            emitMessage("Pilih printer Bluetooth terlebih dahulu")
+            return
+        }
+        viewModelScope.launch {
+            _isPrinting.value = true
+            val bytes = BluetoothPrinterManager.buildEscPosTestPrint(settings)
+            val result = BluetoothPrinterManager.printBytes(getApplication(), settings.printerAddress, bytes)
+            _isPrinting.value = false
+            result.onSuccess {
+                emitMessage("Tes cetak berhasil dikirim ke ${settings.printerName}")
+            }.onFailure { err ->
+                emitMessage("Gagal tes cetak: ${err.message}")
+            }
+        }
+    }
+
+    fun login(username: String, pin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val op = repo.loginOperator(username, pin)
+            if (op != null) {
+                emitMessage("Selamat datang, ${op.name}")
+                onResult(true)
+            } else {
+                emitMessage("Username atau PIN/Password salah")
+                onResult(false)
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            repo.logoutOperator()
+            emitMessage("Berhasil logout")
+        }
+    }
+
+    fun processPurchase(
+        lines: List<PurchaseLineRequest>,
+        supplier: SupplierEntity?,
+        paymentMethod: String,
+        cashboxId: Long,
+        paidAmount: Long,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            val p = repo.processPurchase(lines, supplier, paymentMethod, cashboxId, paidAmount, opName, notes)
+            emitMessage("Pembelian ${p.invoiceNo} tersimpan")
+        }
+    }
+
+    fun processSaleReturn(sale: SaleEntity, returnMap: Map<SaleItemEntity, Int>, cashboxId: Long, reason: String) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Kasir"
+            repo.processSaleReturn(sale, returnMap, cashboxId, reason, opName)
+            emitMessage("Retur penjualan ${sale.invoiceNo} diproses")
+        }
+    }
+
+    fun processPurchaseReturn(purchase: PurchaseEntity, returnMap: Map<PurchaseItemEntity, Int>, cashboxId: Long, reason: String) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            repo.processPurchaseReturn(purchase, returnMap, cashboxId, reason, opName)
+            emitMessage("Retur pembelian ${purchase.invoiceNo} diproses")
+        }
+    }
+
+    fun recordCashTransaction(cashboxId: Long, isIncome: Boolean, category: String, amount: Long, description: String) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            repo.recordCashTransaction(cashboxId, isIncome, category, amount, description, opName)
+            emitMessage("Transaksi keuangan dicatat")
+        }
+    }
+
+    fun transferBalance(fromId: Long, toId: Long, amount: Long, note: String) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            repo.transferCashboxBalance(fromId, toId, amount, note, opName)
+            emitMessage("Pemindahan saldo berhasil")
+        }
+    }
+
+    fun payDebtOrReceive(record: DebtReceivableEntity, amount: Long, cashboxId: Long) {
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            repo.payDebtOrReceivePayment(record, amount, cashboxId, opName)
+            emitMessage("Pembayaran ${record.type.lowercase()} tercatat")
+        }
+    }
+
+    fun adjustStock(product: ProductEntity, type: String, qty: Int, note: String) {
+        viewModelScope.launch {
+            repo.adjustStock(product, type, qty, note)
+            emitMessage("Stok ${product.name} diperbarui")
+        }
+    }
+}

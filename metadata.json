@@ -1,0 +1,6 @@
+{
+  "name": "KasirKu POS",
+  "description": "Aplikasi kasir dan pembukuan toko lengkap dengan SQLite, barcode scanner, printer Bluetooth, nomor antrian, dan kirim nota WhatsApp/SMS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

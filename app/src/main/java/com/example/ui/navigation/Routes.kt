@@ -1,0 +1,81 @@
+package com.example.ui.navigation
+
+enum class MenuGroup(val title: String) {
+    TRANSAKSI_PRODUK("Transaksi Produk"),
+    TRANSAKSI_KEUANGAN("Transaksi Keuangan"),
+    PRODUK("Produk"),
+    KONTAK("Kontak"),
+    USER("User"),
+    KEUANGAN("Keuangan"),
+    LAPORAN_UMUM("Laporan Umum"),
+    PENGATURAN("Pengaturan")
+}
+
+enum class AppScreen(
+    val route: String,
+    val title: String,
+    val group: MenuGroup,
+    val menuKey: String,
+    val isCore: Boolean = false
+) {
+    // Transaksi Produk
+    PENJUALAN("penjualan", "Penjualan", MenuGroup.TRANSAKSI_PRODUK, "penjualan", isCore = true),
+    RETUR_PENJUALAN("retur_penjualan", "Retur Penjualan", MenuGroup.TRANSAKSI_PRODUK, "retur_penjualan"),
+    PEMBELIAN("pembelian", "Pembelian", MenuGroup.TRANSAKSI_PRODUK, "pembelian"),
+    RETUR_PEMBELIAN("retur_pembelian", "Retur Pembelian", MenuGroup.TRANSAKSI_PRODUK, "retur_pembelian"),
+
+    // Transaksi Keuangan
+    PENGELUARAN_UMUM("pengeluaran_umum", "Pengeluaran Umum", MenuGroup.TRANSAKSI_KEUANGAN, "pengeluaran_umum"),
+    PENGELUARAN_PENGIRIMAN("pengeluaran_pengiriman", "Pengeluaran Pengiriman", MenuGroup.TRANSAKSI_KEUANGAN, "pengeluaran_pengiriman"),
+    PEMASUKAN_LAIN("pemasukan_lain", "Pemasukan Lain-lain", MenuGroup.TRANSAKSI_KEUANGAN, "pemasukan_lain"),
+    HUTANG("hutang", "Hutang", MenuGroup.TRANSAKSI_KEUANGAN, "hutang"),
+    PIUTANG("piutang", "Piutang", MenuGroup.TRANSAKSI_KEUANGAN, "piutang"),
+
+    // Produk
+    KATEGORI_PRODUK("kategori_produk", "Kategori Produk", MenuGroup.PRODUK, "kategori_produk"),
+    DATA_PRODUK("data_produk", "Data Produk", MenuGroup.PRODUK, "data_produk", isCore = true),
+    DATA_STOK("data_stok", "Data Stok", MenuGroup.PRODUK, "data_stok"),
+    PAKET_DISKON("paket_diskon", "Paket Diskon", MenuGroup.PRODUK, "paket_diskon"),
+    LEVEL_HARGA("level_harga", "Level Harga", MenuGroup.PRODUK, "level_harga"),
+
+    // Kontak
+    DATA_CUSTOMER("data_customer", "Data Customer", MenuGroup.KONTAK, "data_customer"),
+    DATA_SUPPLIER("data_supplier", "Data Supplier", MenuGroup.KONTAK, "data_supplier"),
+
+    // User
+    OPERATOR("operator", "Operator", MenuGroup.USER, "operator"),
+
+    // Keuangan
+    CASHBOX("cashbox", "Cashbox", MenuGroup.KEUANGAN, "cashbox", isCore = true),
+    ARUS_UANG("arus_uang", "Arus Uang", MenuGroup.KEUANGAN, "arus_uang"),
+    PENAMBAHAN_SALDO("penambahan_saldo", "Penambahan Saldo", MenuGroup.KEUANGAN, "penambahan_saldo"),
+    PENGURANGAN_SALDO("pengurangan_saldo", "Pengurangan Saldo", MenuGroup.KEUANGAN, "pengurangan_saldo"),
+    PEMINDAHAN_SALDO("pemindahan_saldo", "Pemindahan Saldo", MenuGroup.KEUANGAN, "pemindahan_saldo"),
+
+    // Laporan Umum
+    LAPORAN_HARIAN("laporan_harian", "Laporan Harian", MenuGroup.LAPORAN_UMUM, "laporan_harian", isCore = true),
+    LAPORAN_BULANAN("laporan_bulanan", "Laporan Bulanan", MenuGroup.LAPORAN_UMUM, "laporan_bulanan"),
+    LAPORAN_TAHUNAN("laporan_tahunan", "Laporan Tahunan", MenuGroup.LAPORAN_UMUM, "laporan_tahunan"),
+    LAPORAN_SALDO("laporan_saldo", "Laporan Saldo", MenuGroup.LAPORAN_UMUM, "laporan_saldo"),
+    UPLOAD_LAPORAN("upload_laporan", "Upload Laporan", MenuGroup.LAPORAN_UMUM, "upload_laporan"),
+
+    // Pengaturan
+    PENGATURAN_TOKO("pengaturan_toko", "Pengaturan Toko", MenuGroup.PENGATURAN, "pengaturan_toko", isCore = true),
+    PENGATURAN_PASSWORD("pengaturan_password", "Pengaturan Password", MenuGroup.PENGATURAN, "pengaturan_password"),
+    PENGATURAN_LOGO_TOKO("pengaturan_logo_toko", "Pengaturan Logo Toko", MenuGroup.PENGATURAN, "pengaturan_logo_toko"),
+    PENGATURAN_LOGO_STRUK("pengaturan_logo_struk", "Pengaturan Logo Struk", MenuGroup.PENGATURAN, "pengaturan_logo_struk"),
+    PENGATURAN_PRINTER("pengaturan_printer", "Pengaturan Printer", MenuGroup.PENGATURAN, "pengaturan_printer", isCore = true),
+    PENGATURAN_MODE("pengaturan_mode", "Pengaturan Mode", MenuGroup.PENGATURAN, "pengaturan_mode"),
+    PENGATURAN_MENU("pengaturan_menu", "Pengaturan Menu", MenuGroup.PENGATURAN, "pengaturan_menu", isCore = true),
+    LOKASI_TOKO("lokasi_toko", "Lokasi Toko", MenuGroup.PENGATURAN, "lokasi_toko"),
+    TANDA_TANGAN("tanda_tangan", "Tanda Tangan", MenuGroup.PENGATURAN, "tanda_tangan"),
+    TERMS("terms", "Terms", MenuGroup.PENGATURAN, "terms"),
+    ABOUT("about", "About", MenuGroup.PENGATURAN, "about"),
+    RESET_DATA("reset_data", "Reset Data", MenuGroup.PENGATURAN, "reset_data"),
+    TRANSFER_DATA("transfer_data", "Transfer Data", MenuGroup.PENGATURAN, "transfer_data");
+
+    companion object {
+        fun fromRoute(route: String?): AppScreen =
+            entries.firstOrNull { it.route == route } ?: PENJUALAN
+    }
+}
