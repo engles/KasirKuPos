@@ -1016,7 +1016,7 @@ private fun CheckoutModalDialog(
                 onClick = { onConfirmPayment(paymentMethod, selectedCashboxId, paidVal, notes) },
                 modifier = Modifier.testTag("confirm_checkout_btn")
             ) {
-                Text("Selesaikan Transaksi")
+                Text("Bayar")
             }
         },
         dismissButton = {
