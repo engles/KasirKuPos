@@ -61,5 +61,25 @@ abstract class AppDatabase : RoomDatabase() {
                 instance
             }
         }
+
+        fun checkpoint() {
+            val db = INSTANCE ?: return
+            if (db.isOpen) {
+                db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+                    cursor.moveToFirst()
+                }
+            }
+        }
+
+        fun closeAndResetInstance() {
+            synchronized(this) {
+                INSTANCE?.let {
+                    if (it.isOpen) {
+                        it.close()
+                    }
+                }
+                INSTANCE = null
+            }
+        }
     }
 }

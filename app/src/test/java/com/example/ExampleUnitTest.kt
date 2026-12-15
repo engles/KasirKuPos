@@ -8,6 +8,7 @@ import com.example.ui.navigation.AppScreen
 import com.example.ui.navigation.RoleMenuDefaults
 import com.example.ui.screens.resolveCashboxIdForPaymentMethod
 import com.example.ui.viewmodel.PosViewModel
+import com.example.util.PythonAnywhereSqliteManager
 import com.example.util.ReceiptPdfHelper
 import com.example.util.ReceiptShareHelper
 import com.example.util.formatReceiptFooterTimestamp
@@ -134,5 +135,29 @@ class ExampleUnitTest {
     assertEquals(2L, resolveCashboxIdForPaymentMethod("TRANSFER", cashboxes, fallbackId = 1L))
     assertEquals(3L, resolveCashboxIdForPaymentMethod("QRIS", cashboxes, fallbackId = 1L))
     assertEquals(1L, resolveCashboxIdForPaymentMethod("TUNAI", cashboxes, fallbackId = 2L))
+  }
+
+  @Test
+  fun pythonAnywhereValidation_enforcesHttpsAndSafePathsAndReadOnlyQueries() {
+    assertTrue(PythonAnywhereSqliteManager.validateHttpsUrl("https://tokoberkah.pythonanywhere.com/").isSuccess)
+    assertTrue(PythonAnywhereSqliteManager.validateHttpsUrl("http://tokoberkah.pythonanywhere.com").isFailure)
+    assertTrue(PythonAnywhereSqliteManager.validateHttpsUrl("https://127.0.0.1/api").isFailure)
+    assertTrue(PythonAnywhereSqliteManager.validateHttpsUrl("https://192.168.1.5/api").isFailure)
+
+    assertEquals(
+      "/home/tokoberkah/kasirku_pos.db",
+      PythonAnywhereSqliteManager.normalizeRemoteFilePath("", "tokoberkah").getOrNull()
+    )
+    assertTrue(PythonAnywhereSqliteManager.normalizeRemoteFilePath("/home/../etc/passwd", "tokoberkah").isFailure)
+
+    assertTrue(PythonAnywhereSqliteManager.isReadOnlySqlQuery("SELECT * FROM products LIMIT 10;"))
+    assertTrue(PythonAnywhereSqliteManager.isReadOnlySqlQuery("  -- comment\nPRAGMA table_info(sales)"))
+    assertFalse(PythonAnywhereSqliteManager.isReadOnlySqlQuery("DROP TABLE products"))
+    assertFalse(PythonAnywhereSqliteManager.isReadOnlySqlQuery("SELECT 1; DELETE FROM sales"))
+
+    val validHeader = "SQLite format 3\u0000extra".toByteArray(Charsets.US_ASCII)
+    assertTrue(PythonAnywhereSqliteManager.isValidSqliteHeader(validHeader))
+    assertFalse(PythonAnywhereSqliteManager.isValidSqliteHeader("<html>error</html>".toByteArray()))
+    assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.DATABASE_PYTHONANYWHERE.menuKey))
   }
 }

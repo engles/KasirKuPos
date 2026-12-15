@@ -121,7 +121,8 @@ enum class AppScreen(
     TERMS("terms", "Terms", MenuGroup.PENGATURAN, "terms"),
     ABOUT("about", "About", MenuGroup.PENGATURAN, "about"),
     RESET_DATA("reset_data", "Reset Data", MenuGroup.PENGATURAN, "reset_data"),
-    TRANSFER_DATA("transfer_data", "Transfer Data", MenuGroup.PENGATURAN, "transfer_data");
+    TRANSFER_DATA("transfer_data", "Transfer Data", MenuGroup.PENGATURAN, "transfer_data"),
+    DATABASE_PYTHONANYWHERE("database_pythonanywhere", "Database PythonAnywhere", MenuGroup.PENGATURAN, "database_pythonanywhere");
 
     fun isVisibleForRole(role: String, settings: StoreSettingsEntity): Boolean {
         return RoleMenuDefaults.resolveEnabledKeys(role, settings).contains(menuKey)
