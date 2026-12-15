@@ -519,7 +519,6 @@ fun PosSalesScreen(viewModel: PosViewModel) {
             taxPercent = settings.taxPercent,
             cashboxes = cashboxes,
             queuePreview = nextQueuePreview,
-            onUpdateQty = { id, qty -> viewModel.updateCartQty(id, qty) },
             onSelectDiscountPkg = { viewModel.selectDiscountPackage(it) },
             onManualDiscountChange = { viewModel.setManualDiscount(it) },
             onClearCart = {
@@ -819,7 +818,6 @@ private fun CheckoutModalDialog(
     taxPercent: Double,
     cashboxes: List<CashboxEntity>,
     queuePreview: String,
-    onUpdateQty: (Long, Int) -> Unit,
     onSelectDiscountPkg: (Long?) -> Unit,
     onManualDiscountChange: (Long) -> Unit,
     onClearCart: () -> Unit,
@@ -887,34 +885,6 @@ private fun CheckoutModalDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                cart.forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${formatRupiah(item.unitPrice)} x ${item.qty}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onUpdateQty(item.product.id, item.qty - 1) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Kurangi")
-                            }
-                            Text("${item.qty}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
-                            IconButton(onClick = { onUpdateQty(item.product.id, item.qty + 1) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.AddCircleOutline, contentDescription = "Tambah")
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
                 if (discountPackages.isNotEmpty()) {
                     Text("Paket Diskon", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
