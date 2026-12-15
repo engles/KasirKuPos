@@ -1,0 +1,552 @@
+package com.kasirkupos.ui.screens
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.location.LocationManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.rememberAsyncImagePainter
+import com.kasirkupos.ui.components.SectionHeader
+import com.kasirkupos.ui.navigation.AppScreen
+import com.kasirkupos.ui.navigation.RoleMenuDefaults
+import com.kasirkupos.ui.viewmodel.PosViewModel
+import kotlinx.coroutines.launch
+import java.io.File
+
+@Composable
+fun PengaturanModeScreen(viewModel: PosViewModel) {
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SectionHeader("Pengaturan Mode", "Atur tampilan tema dan tata letak kasir")
+
+        Text("Tema Aplikasi:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("SYSTEM" to "Ikuti Sistem", "LIGHT" to "Terang", "DARK" to "Gelap").forEach { (key, label) ->
+                FilterChip(
+                    selected = settings.themeMode == key,
+                    onClick = { scope.launch { viewModel.repo.updateStoreSettings { it.copy(themeMode = key) } } },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        Text("Tampilan Produk di Kasir:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("GRID" to "Grid Kartu", "LIST" to "Daftar Baris").forEach { (key, label) ->
+                FilterChip(
+                    selected = settings.posLayoutMode == key,
+                    onClick = { scope.launch { viewModel.repo.updateStoreSettings { it.copy(posLayoutMode = key) } } },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Mode Kasir Padat (Compact)", fontWeight = FontWeight.SemiBold)
+                Text("Menampilkan lebih banyak item produk per layar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = settings.compactMode,
+                onCheckedChange = { checked ->
+                    scope.launch { viewModel.repo.updateStoreSettings { it.copy(compactMode = checked) } }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun PengaturanMenuScreen(viewModel: PosViewModel) {
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    val roles = remember { listOf("KASIR" to "Kasir", "ADMIN" to "Admin", "OWNER" to "Owner") }
+    var selectedRole by remember { mutableStateOf("KASIR") }
+
+    val allScreens = remember { AppScreen.entries.toList() }
+    val enabledKeys = remember(selectedRole, settings) {
+        RoleMenuDefaults.resolveEnabledKeys(selectedRole, settings)
+    }
+
+    fun saveRoleKeys(nextKeys: Set<String>) {
+        val value = if (nextKeys.size >= allScreens.size) "ALL" else nextKeys.joinToString(",")
+        scope.launch {
+            viewModel.repo.updateStoreSettings { cur ->
+                when (selectedRole) {
+                    "OWNER" -> cur.copy(ownerMenuKeys = value)
+                    "ADMIN" -> cur.copy(adminMenuKeys = value)
+                    else -> cur.copy(kasirMenuKeys = value)
+                }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        SectionHeader(
+            "Konfigurasi Menu per Role",
+            "Atur akses menu secara terpisah untuk Kasir, Admin, dan Owner"
+        )
+        Spacer(Modifier.height(10.dp))
+
+        TabRow(selectedTabIndex = roles.indexOfFirst { it.first == selectedRole }.coerceAtLeast(0)) {
+            roles.forEach { (roleKey, label) ->
+                Tab(
+                    selected = selectedRole == roleKey,
+                    onClick = { selectedRole = roleKey },
+                    text = { Text(label, fontWeight = FontWeight.SemiBold) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    saveRoleKeys(allScreens.map { it.menuKey }.toSet())
+                    viewModel.emitMessage("Semua menu diaktifkan untuk $selectedRole")
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Aktifkan Semua")
+            }
+            OutlinedButton(
+                onClick = {
+                    val def = RoleMenuDefaults.defaultForRole(selectedRole)
+                    scope.launch {
+                        viewModel.repo.updateStoreSettings { cur ->
+                            when (selectedRole) {
+                                "OWNER" -> cur.copy(ownerMenuKeys = def)
+                                "ADMIN" -> cur.copy(adminMenuKeys = def)
+                                else -> cur.copy(kasirMenuKeys = def)
+                            }
+                        }
+                        viewModel.emitMessage("Menu $selectedRole dikembalikan ke default")
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Default $selectedRole")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(allScreens, key = { it.route }) { screen ->
+                val isLocked = screen == AppScreen.PENJUALAN || (selectedRole == "OWNER" && screen == AppScreen.PENGATURAN_MENU)
+                val isEnabled = isLocked || enabledKeys.contains(screen.menuKey)
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(screen.title, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (isLocked) "${screen.group.title} • Wajib Aktif" else screen.group.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isEnabled,
+                            enabled = !isLocked,
+                            onCheckedChange = { checked ->
+                                val next = enabledKeys.toMutableSet()
+                                if (checked) next.add(screen.menuKey) else next.remove(screen.menuKey)
+                                saveRoleKeys(next)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+fun LokasiTokoScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    var address by remember(settings) { mutableStateOf(settings.address) }
+    var city by remember(settings) { mutableStateOf(settings.city) }
+    var postal by remember(settings) { mutableStateOf(settings.postalCode) }
+    var lat by remember(settings) { mutableStateOf(settings.latitude) }
+    var lng by remember(settings) { mutableStateOf(settings.longitude) }
+
+    fun readCoarseLocation() {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val loc = lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            ?: lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        if (loc != null) {
+            lat = String.format("%.6f", loc.latitude)
+            lng = String.format("%.6f", loc.longitude)
+            viewModel.emitMessage("Koordinat lokasi diperoleh")
+        } else {
+            viewModel.emitMessage("Lokasi GPS belum tersedia, isi alamat secara manual")
+        }
+    }
+
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) readCoarseLocation()
+        else viewModel.emitMessage("Izin lokasi ditolak")
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader("Lokasi Toko", "Alamat lengkap dan titik koordinat outlet")
+        OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Alamat Jalan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Kota / Kabupaten") }, modifier = Modifier.weight(1.5f))
+            OutlinedTextField(value = postal, onValueChange = { postal = it }, label = { Text("Kode Pos") }, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = lat, onValueChange = { lat = it }, label = { Text("Latitude") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = lng, onValueChange = { lng = it }, label = { Text("Longitude") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedButton(
+            onClick = {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                if (granted) readCoarseLocation()
+                else locLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Icon(Icons.Default.MyLocation, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Ambil Koordinat Lokasi Otomatis")
+        }
+        Button(
+            onClick = {
+                scope.launch {
+                    viewModel.repo.updateStoreSettings {
+                        it.copy(address = address, city = city, postalCode = postal, latitude = lat, longitude = lng)
+                    }
+                    viewModel.emitMessage("Lokasi toko disimpan")
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Simpan Lokasi Toko") }
+    }
+}
+
+@Composable
+fun TandaTanganScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    val strokes = remember { mutableStateListOf<List<Offset>>() }
+    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var canvasSize by remember { mutableStateOf(IntSize(600, 300)) }
+
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("Tanda Tangan Digital", "Tanda tangan pemilik/kasir untuk dicetak pada nota & faktur")
+
+        if (settings.signaturePath.isNotBlank() && File(settings.signaturePath).exists()) {
+            Card(shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Tanda Tangan Tersimpan:", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Image(
+                        painter = rememberAsyncImagePainter(File(settings.signaturePath)),
+                        contentDescription = "Tanda tangan tersimpan",
+                        modifier = Modifier.height(70.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { offset -> currentStroke = listOf(offset) },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            currentStroke = currentStroke + change.position
+                        },
+                        onDragEnd = {
+                            if (currentStroke.isNotEmpty()) {
+                                strokes.add(currentStroke)
+                                currentStroke = emptyList()
+                            }
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val all = strokes + if (currentStroke.isNotEmpty()) listOf(currentStroke) else emptyList()
+                all.forEach { pts ->
+                    if (pts.size > 1) {
+                        val path = Path().apply {
+                            moveTo(pts.first().x, pts.first().y)
+                            pts.drop(1).forEach { lineTo(it.x, it.y) }
+                        }
+                        drawPath(path, color = Color.Black, style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
+                }
+            }
+            if (strokes.isEmpty() && currentStroke.isEmpty()) {
+                Text(
+                    "Goreskan tanda tangan di sini",
+                    color = Color.Gray,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { strokes.clear(); currentStroke = emptyList() },
+                modifier = Modifier.weight(1f).height(48.dp)
+            ) { Text("Bersihkan") }
+
+            Button(
+                enabled = strokes.isNotEmpty(),
+                onClick = {
+                    val w = canvasSize.width.coerceAtLeast(300)
+                    val h = canvasSize.height.coerceAtLeast(150)
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    val androidCanvas = android.graphics.Canvas(bmp)
+                    androidCanvas.drawColor(android.graphics.Color.WHITE)
+                    val paint = Paint().apply {
+                        color = android.graphics.Color.BLACK
+                        strokeWidth = 6f
+                        style = Paint.Style.STROKE
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                        isAntiAlias = true
+                    }
+                    strokes.forEach { pts ->
+                        for (i in 0 until pts.size - 1) {
+                            androidCanvas.drawLine(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, paint)
+                        }
+                    }
+                    val outFile = File(context.filesDir, "store_signature.png")
+                    outFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    scope.launch {
+                        viewModel.repo.updateStoreSettings { it.copy(signaturePath = outFile.absolutePath) }
+                        viewModel.emitMessage("Tanda tangan disimpan")
+                    }
+                },
+                modifier = Modifier.weight(1f).height(48.dp)
+            ) { Text("Simpan Tanda Tangan") }
+        }
+    }
+}
+
+@Composable
+fun TermsScreen(viewModel: PosViewModel) {
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var terms by remember(settings) { mutableStateOf(settings.termsText) }
+
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("Syarat & Ketentuan (Terms)", "Ketentuan transaksi & kebijakan retur toko")
+        OutlinedTextField(
+            value = terms,
+            onValueChange = { terms = it },
+            minLines = 8,
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        )
+        Button(
+            onClick = {
+                scope.launch {
+                    viewModel.repo.updateStoreSettings { it.copy(termsText = terms) }
+                    viewModel.emitMessage("Terms berhasil disimpan")
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Simpan Terms") }
+    }
+}
+
+@Composable
+fun AboutScreen(viewModel: PosViewModel) {
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("Tentang Aplikasi (About)", "Informasi sistem KasirKu POS")
+        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("KasirKu POS — Versi 1.0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Aplikasi kasir dan pembukuan toko terpadu berbasis SQLite lokal (Room Database).")
+                HorizontalDivider()
+                Text("• Transaksi Produk: Penjualan, Retur Penjualan, Pembelian, Retur Pembelian")
+                Text("• Keuangan: Cashbox, Arus Uang, Hutang/Piutang, Pemindahan Saldo")
+                Text("• Hardware: CameraX + ML Kit Barcode Scanner & Printer Thermal Bluetooth ESC/POS")
+                Text("• Fitur Tambahan: Nomor Antrian Harian, Kirim Nota WhatsApp & SMS, Upload Laporan CSV")
+                HorizontalDivider()
+                Text("Toko Aktif: ${settings.storeName}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+fun ResetDataScreen(viewModel: PosViewModel) {
+    val scope = rememberCoroutineScope()
+    var confirmMode by remember { mutableStateOf<Boolean?>(null) }
+
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("Reset Data", "Hapus data transaksi atau kembalikan ke pengaturan awal pabrik")
+        Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Hapus Riwayat Transaksi Saja", fontWeight = FontWeight.Bold)
+                Text("Menghapus seluruh penjualan, pembelian, retur, arus uang, dan hutang/piutang. Data produk, kontak, dan operator tetap aman.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { confirmMode = false }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Text("Reset Transaksi Saja", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Reset Semua Data (Factory Reset)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                Text("Menghapus seluruh database SQLite dan mengembalikan produk & pengaturan default.", style = MaterialTheme.typography.bodySmall)
+                Button(
+                    onClick = { confirmMode = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) { Text("Reset Semua Data") }
+            }
+        }
+    }
+
+    confirmMode?.let { fullReset ->
+        AlertDialog(
+            onDismissRequest = { confirmMode = null },
+            title = { Text("Konfirmasi Reset Data") },
+            text = { Text(if (fullReset) "Yakin menghapus SEMUA data SQLite dan mengulang dari awal?" else "Yakin menghapus semua riwayat transaksi?") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        scope.launch {
+                            viewModel.repo.resetData(fullFactoryReset = fullReset)
+                            viewModel.emitMessage("Data berhasil direset")
+                        }
+                        confirmMode = null
+                    }
+                ) { Text("Ya, Reset Sekarang") }
+            },
+            dismissButton = { TextButton(onClick = { confirmMode = null }) { Text("Batal") } }
+        )
+    }
+}
+
+@Composable
+fun TransferDataScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = viewModel.repo.exportBackupJson()
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    viewModel.emitMessage("Backup data JSON berhasil diekspor")
+                }.onFailure {
+                    viewModel.emitMessage("Gagal ekspor: ${it.message}")
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                    val count = viewModel.repo.importBackupJson(json)
+                    viewModel.emitMessage("Berhasil mengimpor $count data ke SQLite")
+                }.onFailure {
+                    viewModel.emitMessage("Gagal impor JSON: ${it.message}")
+                }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("Transfer Data (Backup & Restore)", "Pindahkan data produk, customer, dan supplier antar perangkat")
+        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = { exportLauncher.launch("kasirku_backup.json") },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ekspor Backup Data (.json)")
+                }
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Impor / Pulihkan Data (.json)")
+                }
+            }
+        }
+    }
+}
