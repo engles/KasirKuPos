@@ -18,6 +18,7 @@ object ReceiptShareHelper {
         items: List<SaleItemEntity>
     ): String = buildString {
         appendLine("*${settings.storeName}*")
+        if (settings.tagline.isNotBlank()) appendLine(settings.tagline)
         if (settings.address.isNotBlank()) appendLine("${settings.address}, ${settings.city}")
         if (settings.phone.isNotBlank()) appendLine("Telp: ${settings.phone}")
         appendLine("--------------------------------")
@@ -37,10 +38,11 @@ object ReceiptShareHelper {
         appendLine("*TOTAL   : ${formatRupiah(sale.total)}*")
         appendLine("Bayar (${sale.paymentMethod}) : ${formatRupiah(sale.paidAmount)}")
         appendLine("Kembali  : ${formatRupiah(sale.changeAmount)}")
+        appendLine("--------------------------------")
         if (settings.receiptFooter.isNotBlank()) {
-            appendLine("--------------------------------")
             appendLine(settings.receiptFooter)
         }
+        appendLine(formatReceiptFooterTimestamp(sale.timestamp))
     }
 
     fun sendToWhatsApp(context: Context, phone: String, message: String) {

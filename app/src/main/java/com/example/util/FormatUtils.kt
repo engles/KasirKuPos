@@ -18,6 +18,11 @@ fun formatDateTime(timestamp: Long): String {
     return SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale).format(Date(timestamp))
 }
 
+fun formatReceiptFooterTimestamp(timestamp: Long): String {
+    val effective = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+    return SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(effective))
+}
+
 fun formatDateOnly(timestamp: Long): String {
     if (timestamp <= 0L) return "-"
     return SimpleDateFormat("dd MMM yyyy", idLocale).format(Date(timestamp))

@@ -36,6 +36,7 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ReceiptPreviewState
 import com.example.util.ReceiptShareHelper
 import com.example.util.formatDateTime
+import com.example.util.formatReceiptFooterTimestamp
 import com.example.util.formatRupiah
 import java.io.File
 
@@ -259,6 +260,13 @@ fun ReceiptPreviewDialog(
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
+                            if (settings.tagline.isNotBlank()) {
+                                Text(
+                                    settings.tagline,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             if (settings.address.isNotBlank()) {
                                 Text(
                                     "${settings.address}, ${settings.city}",
@@ -278,7 +286,7 @@ fun ReceiptPreviewDialog(
                             ReceiptRow("No. Nota", sale.invoiceNo)
                             ReceiptRow("Tanggal", formatDateTime(sale.timestamp))
                             ReceiptRow("Kasir", sale.operatorName)
-                            ReceiptRow("Pelanggan", "${sale.customerName} (${sale.priceLevelName})")
+                            ReceiptRow("Pelanggan", sale.customerName)
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFCCCCCC))
 
@@ -325,14 +333,21 @@ fun ReceiptPreviewDialog(
                                 }
                             }
 
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFCCCCCC))
                             if (settings.receiptFooter.isNotBlank()) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFCCCCCC))
                                 Text(
                                     settings.receiptFooter,
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                                     textAlign = TextAlign.Center
                                 )
+                                Spacer(Modifier.height(4.dp))
                             }
+                            Text(
+                                formatReceiptFooterTimestamp(sale.timestamp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                color = Color(0xFF555555),
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
 

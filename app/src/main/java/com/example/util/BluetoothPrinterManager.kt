@@ -134,6 +134,7 @@ object BluetoothPrinterManager {
         cmd(0x1B, 0x45, 0x01) // bold
         textLine(settings.storeName.uppercase())
         cmd(0x1B, 0x45, 0x00)
+        if (settings.tagline.isNotBlank()) textLine(settings.tagline)
         if (settings.address.isNotBlank()) textLine(settings.address)
         if (settings.city.isNotBlank()) textLine(settings.city)
         if (settings.phone.isNotBlank()) textLine("Telp: ${settings.phone}")
@@ -187,6 +188,7 @@ object BluetoothPrinterManager {
         if (settings.receiptFooter.isNotBlank()) {
             settings.receiptFooter.lines().forEach { textLine(it) }
         }
+        textLine(formatReceiptFooterTimestamp(sale.timestamp))
         textLine("")
         textLine("")
         cmd(0x1D, 0x56, 0x42, 0x00) // feed and cut

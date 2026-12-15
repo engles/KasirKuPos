@@ -6,9 +6,12 @@ import com.example.data.local.StoreSettingsEntity
 import com.example.ui.navigation.AppScreen
 import com.example.ui.navigation.RoleMenuDefaults
 import com.example.ui.viewmodel.PosViewModel
+import com.example.util.ReceiptPdfHelper
 import com.example.util.ReceiptShareHelper
+import com.example.util.formatReceiptFooterTimestamp
 import com.example.util.formatRupiah
 import com.example.util.normalizePhoneForWhatsApp
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,14 +59,22 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun receiptText_omitsQueueNumberAndStatus() {
-    val settings = StoreSettingsEntity(storeName = "Toko Uji")
+  fun receiptText_omitsQueueStatusAndPriceLevel_showsTaglineAboveAddressAndFooterTimestamp() {
+    val cal = Calendar.getInstance().apply {
+      set(2026, Calendar.DECEMBER, 14, 16, 30, 0)
+    }
+    val settings = StoreSettingsEntity(
+      storeName = "Toko Uji",
+      tagline = "Belanja Hemat Harian",
+      address = "Jl. Merdeka No. 88",
+      city = "Jakarta"
+    )
     val sale = SaleEntity(
       invoiceNo = "INV-001",
       queueNumber = "A099",
       customerId = null,
       customerName = "Budi",
-      priceLevelName = "Umum",
+      priceLevelName = "Grosir",
       subtotal = 10000L,
       discountAmount = 0L,
       taxAmount = 0L,
@@ -73,7 +84,8 @@ class ExampleUnitTest {
       paymentMethod = "TUNAI",
       cashboxId = 1L,
       operatorName = "Kasir",
-      status = "LUNAS"
+      status = "LUNAS",
+      timestamp = cal.timeInMillis
     )
     val items = listOf(
       SaleItemEntity(
@@ -91,7 +103,22 @@ class ExampleUnitTest {
     assertFalse(text.contains("A099"))
     assertFalse(text.contains("Antrian"))
     assertFalse(text.contains("Status"))
+    assertFalse(text.contains("Grosir"))
     assertTrue(text.contains("INV-001"))
     assertTrue(text.contains("Kopi Susu"))
+    val taglineIdx = text.indexOf("Belanja Hemat Harian")
+    val addrIdx = text.indexOf("Jl. Merdeka No. 88")
+    assertTrue(taglineIdx >= 0 && addrIdx > taglineIdx)
+    assertEquals("14/12/2026 16:30", formatReceiptFooterTimestamp(cal.timeInMillis))
+    assertTrue(text.trimEnd().endsWith("14/12/2026 16:30"))
+  }
+
+  @Test
+  fun pdfWrapText_preservesFullTextWithoutTruncation() {
+    val longFooter = "Barang yang sudah dibeli tidak dapat ditukar kecuali syarat berlaku."
+    val lines = ReceiptPdfHelper.wrapTextByWidth(longFooter, maxWidth = 100f) { s -> s.length * 4f }
+    assertTrue(lines.size > 1)
+    assertTrue(lines.all { it.length * 4f <= 100f })
+    assertEquals(longFooter, lines.joinToString(" "))
   }
 }

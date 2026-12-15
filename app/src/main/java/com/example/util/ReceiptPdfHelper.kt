@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
@@ -25,48 +26,44 @@ import com.example.data.local.SaleItemEntity
 import com.example.data.local.StoreSettingsEntity
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.ceil
 
 object ReceiptPdfHelper {
+
+    data class GeneratedPdfResult(
+        val file: File,
+        val pageWidthPt: Int,
+        val pageHeightPt: Int
+    )
 
     fun generateReceiptPdfFile(
         context: Context,
         settings: StoreSettingsEntity,
         sale: SaleEntity,
         items: List<SaleItemEntity>
-    ): File {
-        val is80mm = settings.paperWidthMm >= 80
-        // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt, 80mm ≈ 227 pt
-        val pageWidth = if (is80mm) 227 else 164
-        val margin = if (is80mm) 11f else 8f
-        val contentWidth = pageWidth - margin * 2
-        val maxChars = if (is80mm) 36 else 26
+    ): File = generateReceiptPdf(context, settings, sale, items).file
 
-        val titleSize = if (is80mm) 10.5f else 8.8f
+    private fun generateReceiptPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        sale: SaleEntity,
+        items: List<SaleItemEntity>
+    ): GeneratedPdfResult {
+        val is80mm = settings.paperWidthMm >= 80
+        // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt (48mm printable = 136 pt), 80mm ≈ 227 pt
+        val pageWidth = if (is80mm) 227 else 164
+        // Equal left and right margins (~4.9mm) keep text well inside printable roll edges
+        val margin = 14f
+        val contentWidth = pageWidth - margin * 2f
+
+        val titleSize = if (is80mm) 10.0f else 8.4f
         val smallSize = if (is80mm) 7.0f else 5.8f
         val bodySize = if (is80mm) 7.5f else 6.2f
-        val boldTotalSize = if (is80mm) 8.4f else 7.0f
-        val lineStep = if (is80mm) 11.0f else 9.2f
+        val boldTotalSize = if (is80mm) 8.2f else 6.8f
+        val lineStep = if (is80mm) 10.8f else 9.0f
 
         val receiptLogo = loadBitmap(settings.receiptLogoPath)
         val signatureBmp = loadBitmap(settings.signaturePath)
-        val footerLines = if (settings.receiptFooter.isNotBlank()) settings.receiptFooter.lines() else emptyList()
-
-        // Estimate required page height dynamically
-        var estimatedHeight = if (is80mm) 185 else 155
-        if (receiptLogo != null) estimatedHeight += if (is80mm) 52 else 42
-        if (settings.address.isNotBlank()) estimatedHeight += 12
-        if (settings.phone.isNotBlank()) estimatedHeight += 12
-        estimatedHeight += items.size * (if (is80mm) 24 else 20)
-        if (sale.discountAmount > 0L) estimatedHeight += 12
-        if (sale.taxAmount > 0L) estimatedHeight += 12
-        if (signatureBmp != null) estimatedHeight += if (is80mm) 52 else 42
-        estimatedHeight += footerLines.size * 11 + 30
-        val pageHeight = estimatedHeight.coerceAtLeast(if (is80mm) 280 else 230)
-
-        val pdf = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-        val page = pdf.startPage(pageInfo)
-        val canvas = page.canvas
 
         val centerBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -110,98 +107,151 @@ object ReceiptPdfHelper {
             pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
         }
 
-        var y = if (is80mm) 16f else 13f
-        val centerX = pageWidth / 2f
+        fun renderReceipt(canvas: Canvas?): Float {
+            var y = margin + 4f
+            val leftX = margin
+            val rightX = pageWidth - margin
+            val centerX = pageWidth / 2f
 
-        // Receipt Logo
-        if (receiptLogo != null) {
-            val maxH = if (is80mm) 38f else 30f
-            val maxW = contentWidth * 0.6f
-            val ratio = (maxH / receiptLogo.height.coerceAtLeast(1)).coerceAtMost(maxW / receiptLogo.width.coerceAtLeast(1))
-            val w = receiptLogo.width * ratio
-            val h = receiptLogo.height * ratio
-            val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
-            canvas.drawBitmap(receiptLogo, null, dest, null)
-            y += h + 8f
-        }
-
-        // Store Header
-        canvas.drawText(settings.storeName.uppercase().take(maxChars), centerX, y, centerBoldPaint)
-        y += lineStep
-        if (settings.address.isNotBlank()) {
-            canvas.drawText("${settings.address}, ${settings.city}".take(maxChars + 4), centerX, y, centerSmallPaint)
-            y += lineStep * 0.85f
-        }
-        if (settings.phone.isNotBlank()) {
-            canvas.drawText("Telp: ${settings.phone}".take(maxChars), centerX, y, centerSmallPaint)
-            y += lineStep * 0.85f
-        }
-
-        y += 3f
-        canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += lineStep
-
-        fun drawTwoCol(left: String, right: String, bold: Boolean = false) {
-            canvas.drawText(left, margin, y, if (bold) leftBoldPaint else leftPaint)
-            canvas.drawText(right, margin + contentWidth, y, if (bold) rightBoldPaint else rightPaint)
-            y += lineStep
-        }
-
-        drawTwoCol("No. Nota", sale.invoiceNo)
-        drawTwoCol("Tanggal", formatDateTime(sale.timestamp))
-        drawTwoCol("Kasir", sale.operatorName.take(maxChars - 8))
-        drawTwoCol("Pelanggan", "${sale.customerName} (${sale.priceLevelName})".take(maxChars - 10))
-
-        y += 2f
-        canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += lineStep
-
-        // Line items
-        items.forEach { item ->
-            canvas.drawText(item.productName.take(maxChars), margin, y, leftBoldPaint)
-            y += lineStep * 0.9f
-            drawTwoCol("  ${item.qty} x ${formatRupiah(item.unitPrice)}", formatRupiah(item.subtotal))
-        }
-
-        y += 2f
-        canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-        y += lineStep
-
-        drawTwoCol("Subtotal", formatRupiah(sale.subtotal))
-        if (sale.discountAmount > 0L) {
-            drawTwoCol("Diskon", "-${formatRupiah(sale.discountAmount)}")
-        }
-        if (sale.taxAmount > 0L) {
-            drawTwoCol("Pajak", formatRupiah(sale.taxAmount))
-        }
-        y += 2f
-        drawTwoCol("TOTAL", formatRupiah(sale.total), bold = true)
-        drawTwoCol("Bayar (${sale.paymentMethod})", formatRupiah(sale.paidAmount))
-        drawTwoCol("Kembali", formatRupiah(sale.changeAmount))
-
-        // Signature
-        if (signatureBmp != null) {
-            y += 5f
-            val maxH = if (is80mm) 34f else 26f
-            val maxW = contentWidth * 0.55f
-            val ratio = (maxH / signatureBmp.height.coerceAtLeast(1)).coerceAtMost(maxW / signatureBmp.width.coerceAtLeast(1))
-            val w = signatureBmp.width * ratio
-            val h = signatureBmp.height * ratio
-            val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
-            canvas.drawBitmap(signatureBmp, null, dest, null)
-            y += h + 6f
-        }
-
-        if (footerLines.isNotEmpty()) {
-            y += 3f
-            canvas.drawLine(margin, y, margin + contentWidth, y, dashPaint)
-            y += lineStep
-            footerLines.forEach { line ->
-                canvas.drawText(line.take(maxChars + 6), centerX, y, centerSmallPaint)
-                y += lineStep * 0.85f
+            fun drawCenteredWrapped(text: String, paint: Paint, stepMultiplier: Float = 0.9f) {
+                text.lines().forEach { rawLine ->
+                    val wrapped = wrapText(rawLine, paint, contentWidth)
+                    wrapped.forEach { line ->
+                        canvas?.drawText(line, centerX, y, paint)
+                        y += lineStep * stepMultiplier
+                    }
+                }
             }
+
+            fun drawLeftWrapped(text: String, paint: Paint, stepMultiplier: Float = 0.9f) {
+                val wrapped = wrapText(text, paint, contentWidth)
+                wrapped.forEach { line ->
+                    canvas?.drawText(line, leftX, y, paint)
+                    y += lineStep * stepMultiplier
+                }
+            }
+
+            fun drawDivider() {
+                y += 2f
+                canvas?.drawLine(leftX, y, rightX, y, dashPaint)
+                y += lineStep
+            }
+
+            fun drawTwoCol(left: String, right: String, bold: Boolean = false) {
+                val lPaint = if (bold) leftBoldPaint else leftPaint
+                val rPaint = if (bold) rightBoldPaint else rightPaint
+                val gap = 6f
+                val rightW = rPaint.measureText(right)
+                val maxLeftW = (contentWidth - rightW - gap).coerceAtLeast(24f)
+
+                if (lPaint.measureText(left) <= maxLeftW) {
+                    canvas?.drawText(left, leftX, y, lPaint)
+                    canvas?.drawText(right, rightX, y, rPaint)
+                    y += lineStep
+                } else {
+                    val lines = wrapText(left, lPaint, maxLeftW)
+                    lines.forEachIndexed { idx, part ->
+                        canvas?.drawText(part, leftX, y, lPaint)
+                        if (idx == lines.lastIndex) {
+                            canvas?.drawText(right, rightX, y, rPaint)
+                        }
+                        y += lineStep
+                    }
+                }
+            }
+
+            // Receipt Logo
+            if (receiptLogo != null) {
+                val maxH = if (is80mm) 38f else 30f
+                val maxW = contentWidth * 0.6f
+                val ratio = (maxH / receiptLogo.height.coerceAtLeast(1))
+                    .coerceAtMost(maxW / receiptLogo.width.coerceAtLeast(1))
+                val w = receiptLogo.width * ratio
+                val h = receiptLogo.height * ratio
+                if (canvas != null) {
+                    val dest = RectF(centerX - w / 2f, y - 4f, centerX + w / 2f, y - 4f + h)
+                    canvas.drawBitmap(receiptLogo, null, dest, null)
+                }
+                y += h + 6f
+            }
+
+            // Store Header: Nama Toko -> Tagline/Slogan -> Alamat -> Telepon
+            drawCenteredWrapped(settings.storeName.uppercase(), centerBoldPaint, stepMultiplier = 1.0f)
+            if (settings.tagline.isNotBlank()) {
+                drawCenteredWrapped(settings.tagline, centerSmallPaint, stepMultiplier = 0.88f)
+            }
+            if (settings.address.isNotBlank()) {
+                val fullAddr = listOf(settings.address, settings.city).filter { it.isNotBlank() }.joinToString(", ")
+                drawCenteredWrapped(fullAddr, centerSmallPaint, stepMultiplier = 0.88f)
+            }
+            if (settings.phone.isNotBlank()) {
+                drawCenteredWrapped("Telp: ${settings.phone}", centerSmallPaint, stepMultiplier = 0.88f)
+            }
+
+            drawDivider()
+
+            drawTwoCol("No. Nota", sale.invoiceNo)
+            drawTwoCol("Tanggal", formatDateTime(sale.timestamp))
+            drawTwoCol("Kasir", sale.operatorName)
+            drawTwoCol("Pelanggan", sale.customerName)
+
+            drawDivider()
+
+            // Line items
+            items.forEach { item ->
+                drawLeftWrapped(item.productName, leftBoldPaint, stepMultiplier = 0.9f)
+                drawTwoCol("  ${item.qty} x ${formatRupiah(item.unitPrice)}", formatRupiah(item.subtotal))
+            }
+
+            drawDivider()
+
+            drawTwoCol("Subtotal", formatRupiah(sale.subtotal))
+            if (sale.discountAmount > 0L) {
+                drawTwoCol("Diskon", "-${formatRupiah(sale.discountAmount)}")
+            }
+            if (sale.taxAmount > 0L) {
+                drawTwoCol("Pajak", formatRupiah(sale.taxAmount))
+            }
+            y += 2f
+            drawTwoCol("TOTAL", formatRupiah(sale.total), bold = true)
+            drawTwoCol("Bayar (${sale.paymentMethod})", formatRupiah(sale.paidAmount))
+            drawTwoCol("Kembali", formatRupiah(sale.changeAmount))
+
+            // Signature
+            if (signatureBmp != null) {
+                y += 4f
+                val maxH = if (is80mm) 34f else 26f
+                val maxW = contentWidth * 0.55f
+                val ratio = (maxH / signatureBmp.height.coerceAtLeast(1))
+                    .coerceAtMost(maxW / signatureBmp.width.coerceAtLeast(1))
+                val w = signatureBmp.width * ratio
+                val h = signatureBmp.height * ratio
+                if (canvas != null) {
+                    val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
+                    canvas.drawBitmap(signatureBmp, null, dest, null)
+                }
+                y += h + 6f
+            }
+
+            // Footer + Timestamp dd/MM/yyyy HH:mm
+            drawDivider()
+            if (settings.receiptFooter.isNotBlank()) {
+                drawCenteredWrapped(settings.receiptFooter, centerSmallPaint, stepMultiplier = 0.9f)
+                y += 2f
+            }
+            drawCenteredWrapped(formatReceiptFooterTimestamp(sale.timestamp), centerSmallPaint, stepMultiplier = 0.9f)
+
+            return y + margin
         }
 
+        // Pass 1: Measure exact height so nothing is clipped at the bottom
+        val measuredHeight = ceil(renderReceipt(canvas = null)).toInt().coerceAtLeast(if (is80mm) 240 else 200)
+
+        // Pass 2: Draw on exact-sized PDF page
+        val pdf = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, measuredHeight, 1).create()
+        val page = pdf.startPage(pageInfo)
+        renderReceipt(canvas = page.canvas)
         pdf.finishPage(page)
 
         val outFile = File(context.cacheDir, "nota_${sale.invoiceNo}_${settings.paperWidthMm}mm.pdf")
@@ -209,7 +259,7 @@ object ReceiptPdfHelper {
             pdf.writeTo(fos)
         }
         pdf.close()
-        return outFile
+        return GeneratedPdfResult(file = outFile, pageWidthPt = pageWidth, pageHeightPt = measuredHeight)
     }
 
     fun printTestPdf(context: Context, settings: StoreSettingsEntity) {
@@ -263,7 +313,8 @@ object ReceiptPdfHelper {
         items: List<SaleItemEntity>
     ) {
         try {
-            val pdfFile = generateReceiptPdfFile(context, settings, sale, items)
+            val generated = generateReceiptPdf(context, settings, sale, items)
+            val pdfFile = generated.file
             val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
             if (printManager == null) {
                 Toast.makeText(context, "Layanan cetak sistem tidak tersedia", Toast.LENGTH_SHORT).show()
@@ -271,11 +322,14 @@ object ReceiptPdfHelper {
             }
 
             val is80mm = settings.paperWidthMm >= 80
-            val mediaSize = if (is80mm) {
-                PrintAttributes.MediaSize("THERMAL_80MM", "Thermal 80mm", 3150, 11000)
-            } else {
-                PrintAttributes.MediaSize("THERMAL_58MM", "Thermal 58mm", 2283, 11000)
-            }
+            val widthMils = if (is80mm) 3150 else 2283
+            val heightMils = ((generated.pageHeightPt / 72f) * 1000f).toInt().coerceAtLeast(widthMils + 500)
+            val mediaSize = PrintAttributes.MediaSize(
+                if (is80mm) "THERMAL_80MM" else "THERMAL_58MM",
+                if (is80mm) "Thermal 80mm" else "Thermal 58mm",
+                widthMils,
+                heightMils
+            )
             val printAttributes = PrintAttributes.Builder()
                 .setMediaSize(mediaSize)
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
@@ -345,6 +399,57 @@ object ReceiptPdfHelper {
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal membuat PDF: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
+        return wrapTextByWidth(text, maxWidth) { paint.measureText(it) }
+    }
+
+    internal fun wrapTextByWidth(
+        text: String,
+        maxWidth: Float,
+        measureWidth: (String) -> Float
+    ): List<String> {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return listOf("")
+        if (measureWidth(trimmed) <= maxWidth) return listOf(trimmed)
+
+        val result = mutableListOf<String>()
+        val leadingSpaces = text.takeWhile { it == ' ' }
+        val words = trimmed.trimStart().split(Regex("\\s+"))
+        var current = leadingSpaces
+
+        for (word in words) {
+            val candidate = if (current.trim().isEmpty()) "$current$word" else "$current $word"
+            if (measureWidth(candidate) <= maxWidth) {
+                current = candidate
+            } else {
+                if (current.isNotBlank()) {
+                    result.add(current)
+                    current = leadingSpaces
+                }
+                if (measureWidth("$current$word") <= maxWidth) {
+                    current = "$current$word"
+                } else {
+                    // Break oversized single word by characters
+                    var chunk = current
+                    for (ch in word) {
+                        val next = "$chunk$ch"
+                        if (measureWidth(next) <= maxWidth || chunk == leadingSpaces) {
+                            chunk = next
+                        } else {
+                            result.add(chunk)
+                            chunk = "$leadingSpaces$ch"
+                        }
+                    }
+                    current = chunk
+                }
+            }
+        }
+        if (current.isNotBlank() || result.isEmpty()) {
+            result.add(current)
+        }
+        return result
     }
 
     private fun loadBitmap(path: String): Bitmap? {
