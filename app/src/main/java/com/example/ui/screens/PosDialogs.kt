@@ -413,61 +413,6 @@ internal fun CheckoutModalDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Paper Receipt Payment Summary Card (no item list, matching user request)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = ReceiptPaperBg,
-                        contentColor = ReceiptPaperInk,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ReceiptPaperBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                settings.storeName.uppercase(),
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            if (settings.tagline.isNotBlank()) {
-                                Text(
-                                    settings.tagline,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
-
-                            ReceiptPaperRow("Kasir", operatorName)
-                            ReceiptPaperRow("Pelanggan", customerName)
-                            ReceiptPaperRow("Total Item", "$totalQty pcs")
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
-
-                            ReceiptPaperRow("Subtotal", formatRupiah(subtotal))
-                            if (totalDiscount > 0L) {
-                                ReceiptPaperRow("Total Diskon", "-${formatRupiah(totalDiscount)}")
-                            }
-                            if (taxAmount > 0L) {
-                                ReceiptPaperRow("Pajak ($taxPercent%)", formatRupiah(taxAmount))
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            ReceiptPaperRow("TOTAL BAYAR", formatRupiah(grandTotal), bold = true)
-                            ReceiptPaperRow("Bayar ($paymentMethod)", formatRupiah(paidVal))
-                            if (paymentMethod != "TEMPO") {
-                                ReceiptPaperRow(
-                                    "Kembalian",
-                                    formatRupiah(changeVal),
-                                    bold = changeVal > 0L,
-                                    rightColor = if (changeVal > 0L) MaterialTheme.colorScheme.primary else ReceiptPaperInk
-                                )
-                            }
-                        }
-                    }
-
                     if (discountPackages.isNotEmpty()) {
                         Text("Paket Diskon", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         Row(
@@ -567,6 +512,61 @@ internal fun CheckoutModalDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    // Paper Receipt Payment Summary Card (returned to previous bottom position, without item list)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = ReceiptPaperBg,
+                        contentColor = ReceiptPaperInk,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ReceiptPaperBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                settings.storeName.uppercase(),
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            if (settings.tagline.isNotBlank()) {
+                                Text(
+                                    settings.tagline,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+
+                            ReceiptPaperRow("Kasir", operatorName)
+                            ReceiptPaperRow("Pelanggan", customerName)
+                            ReceiptPaperRow("Total Item", "$totalQty pcs")
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+
+                            ReceiptPaperRow("Subtotal", formatRupiah(subtotal))
+                            if (totalDiscount > 0L) {
+                                ReceiptPaperRow("Total Diskon", "-${formatRupiah(totalDiscount)}")
+                            }
+                            if (taxAmount > 0L) {
+                                ReceiptPaperRow("Pajak ($taxPercent%)", formatRupiah(taxAmount))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            ReceiptPaperRow("TOTAL BAYAR", formatRupiah(grandTotal), bold = true)
+                            ReceiptPaperRow("Bayar ($paymentMethod)", formatRupiah(paidVal))
+                            if (paymentMethod != "TEMPO") {
+                                ReceiptPaperRow(
+                                    "Kembalian",
+                                    formatRupiah(changeVal),
+                                    bold = changeVal > 0L,
+                                    rightColor = if (changeVal > 0L) MaterialTheme.colorScheme.primary else ReceiptPaperInk
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Bottom Action Dock matching ReceiptPreviewDialog
