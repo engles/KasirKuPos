@@ -51,17 +51,17 @@ object ReceiptPdfHelper {
         targetMediaSize: PrintAttributes.MediaSize?
     ): GeneratedPdfResult {
         val is80mm = settings.paperWidthMm >= 80
-        // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt (48mm printable = 136 pt), 80mm ≈ 227 pt
+        // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt, 80mm ≈ 227 pt
         val basePageWidth = if (is80mm) 227 else 164
-        // Equal left and right margins (~4.9mm) keep text well inside printable roll edges
-        val margin = 14f
+        // Keep left & right margin ratio identical (~6.17% of width) between 58mm and 80mm
+        val margin = if (is80mm) 14f else 10.1f
         val contentWidth = basePageWidth - margin * 2f
 
-        val titleSize = if (is80mm) 10.0f else 8.4f
-        val smallSize = if (is80mm) 7.0f else 5.8f
-        val bodySize = if (is80mm) 7.5f else 6.2f
-        val boldTotalSize = if (is80mm) 8.2f else 6.8f
-        val lineStep = if (is80mm) 10.8f else 9.0f
+        val titleSize = if (is80mm) 10.0f else 7.4f
+        val smallSize = if (is80mm) 7.0f else 5.0f
+        val bodySize = if (is80mm) 7.5f else 5.4f
+        val boldTotalSize = if (is80mm) 8.2f else 6.0f
+        val lineStep = if (is80mm) 10.8f else 7.5f
 
         val receiptLogo = loadBitmap(settings.receiptLogoPath)
         val signatureBmp = loadBitmap(settings.signaturePath)
@@ -109,7 +109,7 @@ object ReceiptPdfHelper {
         }
 
         fun renderReceipt(canvas: Canvas?): Float {
-            var y = margin + 4f
+            var y = margin + (if (is80mm) 4f else 3f)
             val leftX = margin
             val rightX = basePageWidth - margin
             val centerX = basePageWidth / 2f
@@ -163,17 +163,17 @@ object ReceiptPdfHelper {
 
             // Receipt Logo
             if (receiptLogo != null) {
-                val maxH = if (is80mm) 38f else 30f
+                val maxH = if (is80mm) 38f else 26f
                 val maxW = contentWidth * 0.6f
                 val ratio = (maxH / receiptLogo.height.coerceAtLeast(1))
                     .coerceAtMost(maxW / receiptLogo.width.coerceAtLeast(1))
                 val w = receiptLogo.width * ratio
                 val h = receiptLogo.height * ratio
                 if (canvas != null) {
-                    val dest = RectF(centerX - w / 2f, y - 4f, centerX + w / 2f, y - 4f + h)
+                    val dest = RectF(centerX - w / 2f, y - 3f, centerX + w / 2f, y - 3f + h)
                     canvas.drawBitmap(receiptLogo, null, dest, null)
                 }
-                y += h + 6f
+                y += h + 5f
             }
 
             // Store Header: Nama Toko -> Tagline/Slogan -> Alamat -> Telepon
@@ -221,7 +221,7 @@ object ReceiptPdfHelper {
             // Signature
             if (signatureBmp != null) {
                 y += 4f
-                val maxH = if (is80mm) 34f else 26f
+                val maxH = if (is80mm) 34f else 22f
                 val maxW = contentWidth * 0.55f
                 val ratio = (maxH / signatureBmp.height.coerceAtLeast(1))
                     .coerceAtMost(maxW / signatureBmp.width.coerceAtLeast(1))
@@ -231,7 +231,7 @@ object ReceiptPdfHelper {
                     val dest = RectF(centerX - w / 2f, y, centerX + w / 2f, y + h)
                     canvas.drawBitmap(signatureBmp, null, dest, null)
                 }
-                y += h + 6f
+                y += h + 5f
             }
 
             // Footer + Timestamp
@@ -246,7 +246,7 @@ object ReceiptPdfHelper {
         }
 
         // Pass 1: Measure exact height so nothing is clipped at the bottom
-        val measuredHeight = ceil(renderReceipt(canvas = null)).toInt().coerceAtLeast(if (is80mm) 240 else 200)
+        val measuredHeight = ceil(renderReceipt(canvas = null)).toInt().coerceAtLeast(if (is80mm) 240 else 190)
 
         // Adapt page dimensions to active print media size so left & right margins stay symmetrical
         val mediaWidthPt = targetMediaSize?.let { (it.widthMils * 72f / 1000f).toInt() } ?: basePageWidth
