@@ -42,6 +42,7 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
+    val debtsReceivables by viewModel.debtsReceivables.collectAsStateWithLifecycle()
     val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
 
     val todaySales = remember(sales, todayKey) {
@@ -55,32 +56,53 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
         }.sumOf { it.amount }
     }
     val totalOmzet = todaySales.sumOf { it.total }
+    val totalHutang = remember(debtsReceivables) {
+        debtsReceivables.filter { it.type == "HUTANG" }.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
+    }
+    val totalPiutang = remember(debtsReceivables) {
+        debtsReceivables.filter { it.type == "PIUTANG" }.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
+    }
 
-    Column(Modifier.fillMaxSize().padding(14.dp)) {
-        SectionHeader("Laporan Harian", "Ringkasan hari ini ($todayKey)")
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSummaryCard("Omzet Hari Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
-            StatSummaryCard("Pengeluaran", formatRupiah(todayExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            SectionHeader("Laporan Harian", "Ringkasan hari ini ($todayKey)")
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSummaryCard("Jumlah Transaksi", "${todaySales.size} Nota", Icons.Default.ReceiptLong, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-            StatSummaryCard("Estimasi Bersih", formatRupiah(totalOmzet - todayExpenses), Icons.Default.AccountBalanceWallet, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Omzet Hari Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pengeluaran", formatRupiah(todayExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
+            }
         }
-        Spacer(Modifier.height(14.dp))
-        SectionHeader("Riwayat Transaksi Hari Ini", "Klik nota untuk cetak Bluetooth / PDF / WhatsApp")
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Jumlah Transaksi", "${todaySales.size} Nota", Icons.Default.ReceiptLong, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                StatSummaryCard("Estimasi Bersih", formatRupiah(totalOmzet - todayExpenses), Icons.Default.AccountBalanceWallet, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatSummaryCard("Hutang", formatRupiah(totalHutang), Icons.Default.CallMade, DangerRed, Modifier.weight(1f))
+                StatSummaryCard("Piutang", formatRupiah(totalPiutang), Icons.Default.CallReceived, SuccessGreen, Modifier.weight(1f))
+            }
+        }
+        item {
+            Spacer(Modifier.height(4.dp))
+            SectionHeader("Riwayat Transaksi Hari Ini", "Klik nota untuk cetak Bluetooth / PDF / WhatsApp")
+        }
         if (todaySales.isEmpty()) {
-            EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Hari Ini", "Transaksi penjualan hari ini akan tampil di sini.")
+            item {
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Hari Ini", "Transaksi penjualan hari ini akan tampil di sini.")
+            }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(todaySales, key = { it.id }) { s ->
-                    SaleHistoryCard(
-                        sale = s,
-                        items = itemsBySale[s.id].orEmpty(),
-                        onOpenReceipt = { viewModel.showReceiptForSale(s) }
-                    )
-                }
+            items(todaySales, key = { it.id }) { s ->
+                SaleHistoryCard(
+                    sale = s,
+                    items = itemsBySale[s.id].orEmpty(),
+                    onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                )
             }
         }
     }
