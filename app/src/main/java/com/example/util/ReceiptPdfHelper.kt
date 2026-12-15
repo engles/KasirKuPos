@@ -41,20 +41,21 @@ object ReceiptPdfHelper {
         settings: StoreSettingsEntity,
         sale: SaleEntity,
         items: List<SaleItemEntity>
-    ): File = generateReceiptPdf(context, settings, sale, items).file
+    ): File = generateReceiptPdf(context, settings, sale, items, targetMediaSize = null).file
 
     private fun generateReceiptPdf(
         context: Context,
         settings: StoreSettingsEntity,
         sale: SaleEntity,
-        items: List<SaleItemEntity>
+        items: List<SaleItemEntity>,
+        targetMediaSize: PrintAttributes.MediaSize?
     ): GeneratedPdfResult {
         val is80mm = settings.paperWidthMm >= 80
         // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt (48mm printable = 136 pt), 80mm ≈ 227 pt
-        val pageWidth = if (is80mm) 227 else 164
+        val basePageWidth = if (is80mm) 227 else 164
         // Equal left and right margins (~4.9mm) keep text well inside printable roll edges
         val margin = 14f
-        val contentWidth = pageWidth - margin * 2f
+        val contentWidth = basePageWidth - margin * 2f
 
         val titleSize = if (is80mm) 10.0f else 8.4f
         val smallSize = if (is80mm) 7.0f else 5.8f
@@ -110,8 +111,8 @@ object ReceiptPdfHelper {
         fun renderReceipt(canvas: Canvas?): Float {
             var y = margin + 4f
             val leftX = margin
-            val rightX = pageWidth - margin
-            val centerX = pageWidth / 2f
+            val rightX = basePageWidth - margin
+            val centerX = basePageWidth / 2f
 
             fun drawCenteredWrapped(text: String, paint: Paint, stepMultiplier: Float = 0.9f) {
                 text.lines().forEach { rawLine ->
@@ -233,7 +234,7 @@ object ReceiptPdfHelper {
                 y += h + 6f
             }
 
-            // Footer + Timestamp dd/MM/yyyy HH:mm
+            // Footer + Timestamp
             drawDivider()
             if (settings.receiptFooter.isNotBlank()) {
                 drawCenteredWrapped(settings.receiptFooter, centerSmallPaint, stepMultiplier = 0.9f)
@@ -247,11 +248,37 @@ object ReceiptPdfHelper {
         // Pass 1: Measure exact height so nothing is clipped at the bottom
         val measuredHeight = ceil(renderReceipt(canvas = null)).toInt().coerceAtLeast(if (is80mm) 240 else 200)
 
-        // Pass 2: Draw on exact-sized PDF page
+        // Adapt page dimensions to active print media size so left & right margins stay symmetrical
+        val mediaWidthPt = targetMediaSize?.let { (it.widthMils * 72f / 1000f).toInt() } ?: basePageWidth
+        val mediaHeightPt = targetMediaSize?.let { (it.heightMils * 72f / 1000f).toInt() } ?: measuredHeight
+
+        val finalPageWidth: Int
+        val finalPageHeight: Int
+        val drawScale: Float
+        val translateX: Float
+
+        if (targetMediaSize != null && mediaWidthPt > basePageWidth + 20 && mediaHeightPt > 0) {
+            finalPageWidth = mediaWidthPt
+            finalPageHeight = mediaHeightPt
+            drawScale = (mediaHeightPt.toFloat() / measuredHeight.toFloat())
+                .coerceAtMost(mediaWidthPt.toFloat() / basePageWidth.toFloat())
+            translateX = (finalPageWidth - basePageWidth * drawScale) / 2f
+        } else {
+            finalPageWidth = if (targetMediaSize != null && mediaWidthPt > 0) mediaWidthPt else basePageWidth
+            finalPageHeight = measuredHeight
+            drawScale = 1f
+            translateX = (finalPageWidth - basePageWidth) / 2f
+        }
+
+        // Pass 2: Draw on PDF page centered horizontally
         val pdf = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, measuredHeight, 1).create()
+        val pageInfo = PdfDocument.PageInfo.Builder(finalPageWidth, finalPageHeight, 1).create()
         val page = pdf.startPage(pageInfo)
+        page.canvas.save()
+        page.canvas.translate(translateX, 0f)
+        page.canvas.scale(drawScale, drawScale)
         renderReceipt(canvas = page.canvas)
+        page.canvas.restore()
         pdf.finishPage(page)
 
         val outFile = File(context.cacheDir, "nota_${sale.invoiceNo}_${settings.paperWidthMm}mm.pdf")
@@ -259,7 +286,7 @@ object ReceiptPdfHelper {
             pdf.writeTo(fos)
         }
         pdf.close()
-        return GeneratedPdfResult(file = outFile, pageWidthPt = pageWidth, pageHeightPt = measuredHeight)
+        return GeneratedPdfResult(file = outFile, pageWidthPt = finalPageWidth, pageHeightPt = finalPageHeight)
     }
 
     fun printTestPdf(context: Context, settings: StoreSettingsEntity) {
@@ -313,8 +340,7 @@ object ReceiptPdfHelper {
         items: List<SaleItemEntity>
     ) {
         try {
-            val generated = generateReceiptPdf(context, settings, sale, items)
-            val pdfFile = generated.file
+            val baseGenerated = generateReceiptPdf(context, settings, sale, items, targetMediaSize = null)
             val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
             if (printManager == null) {
                 Toast.makeText(context, "Layanan cetak sistem tidak tersedia", Toast.LENGTH_SHORT).show()
@@ -323,7 +349,7 @@ object ReceiptPdfHelper {
 
             val is80mm = settings.paperWidthMm >= 80
             val widthMils = if (is80mm) 3150 else 2283
-            val heightMils = ((generated.pageHeightPt / 72f) * 1000f).toInt().coerceAtLeast(widthMils + 500)
+            val heightMils = ((baseGenerated.pageHeightPt / 72f) * 1000f).toInt().coerceAtLeast(widthMils + 500)
             val mediaSize = PrintAttributes.MediaSize(
                 if (is80mm) "THERMAL_80MM" else "THERMAL_58MM",
                 if (is80mm) "Thermal 80mm" else "Thermal 58mm",
@@ -337,6 +363,8 @@ object ReceiptPdfHelper {
 
             val jobName = "Nota_${sale.invoiceNo}_${settings.paperWidthMm}mm"
             val adapter = object : PrintDocumentAdapter() {
+                private var activeMediaSize: PrintAttributes.MediaSize? = null
+
                 override fun onLayout(
                     oldAttributes: PrintAttributes?,
                     newAttributes: PrintAttributes,
@@ -348,6 +376,7 @@ object ReceiptPdfHelper {
                         callback.onLayoutCancelled()
                         return
                     }
+                    activeMediaSize = newAttributes.mediaSize
                     val info = PrintDocumentInfo.Builder("nota_${sale.invoiceNo}.pdf")
                         .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                         .setPageCount(1)
@@ -362,6 +391,13 @@ object ReceiptPdfHelper {
                     callback: WriteResultCallback
                 ) {
                     try {
+                        val pdfFile = generateReceiptPdf(
+                            context = context,
+                            settings = settings,
+                            sale = sale,
+                            items = items,
+                            targetMediaSize = activeMediaSize
+                        ).file
                         pdfFile.inputStream().use { input ->
                             FileOutputStream(destination.fileDescriptor).use { output ->
                                 input.copyTo(output)

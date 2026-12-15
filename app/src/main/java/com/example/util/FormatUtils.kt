@@ -20,7 +20,7 @@ fun formatDateTime(timestamp: Long): String {
 
 fun formatReceiptFooterTimestamp(timestamp: Long): String {
     val effective = if (timestamp > 0L) timestamp else System.currentTimeMillis()
-    return SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(effective))
+    return "Di Cetak: ${SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(effective))}"
 }
 
 fun formatDateOnly(timestamp: Long): String {

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +16,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,10 +25,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -477,6 +484,34 @@ private fun ProductListCard(
     }
 }
 
+internal fun resolveCashboxIdForPaymentMethod(
+    method: String,
+    cashboxes: List<CashboxEntity>,
+    fallbackId: Long
+): Long {
+    if (cashboxes.isEmpty()) return fallbackId
+    val matched = when (method.uppercase()) {
+        "TRANSFER" -> cashboxes.firstOrNull {
+            it.type.equals("BANK", ignoreCase = true) ||
+                it.name.contains("bank", ignoreCase = true) ||
+                it.name.contains("rekening", ignoreCase = true)
+        }
+        "QRIS" -> cashboxes.firstOrNull {
+            it.type.equals("EWALLET", ignoreCase = true) ||
+                it.name.contains("qris", ignoreCase = true) ||
+                it.name.contains("ewallet", ignoreCase = true) ||
+                it.name.contains("e-wallet", ignoreCase = true)
+        }
+        "TUNAI" -> cashboxes.firstOrNull {
+            it.type.equals("TUNAI", ignoreCase = true) ||
+                it.name.contains("tunai", ignoreCase = true)
+        }
+        else -> null
+    }
+    return matched?.id ?: fallbackId
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CheckoutModalDialog(
     cart: List<CartItemUi>,
@@ -506,12 +541,30 @@ private fun CheckoutModalDialog(
     val grandTotal = afterDisc + taxAmount
 
     var paymentMethod by remember { mutableStateOf("TUNAI") }
-    var selectedCashboxId by remember { mutableStateOf(cashboxes.firstOrNull()?.id ?: 1L) }
-    var paidText by remember(grandTotal) { mutableStateOf(grandTotal.toString()) }
+    var selectedCashboxId by remember(cashboxes) {
+        mutableStateOf(
+            resolveCashboxIdForPaymentMethod("TUNAI", cashboxes, cashboxes.firstOrNull()?.id ?: 1L)
+        )
+    }
+    var paidFieldValue by remember(grandTotal) {
+        val text = grandTotal.toString()
+        mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
+    }
     var manualDiscText by remember { mutableStateOf(if (manualDiscount > 0L) manualDiscount.toString() else "") }
     var notes by remember { mutableStateOf("") }
+    var focusPaidTrigger by remember { mutableIntStateOf(0) }
 
-    val paidVal = paidText.toLongOrNull() ?: 0L
+    val paidFocusRequester = remember { FocusRequester() }
+    val paidBringIntoViewRequester = remember { BringIntoViewRequester() }
+
+    LaunchedEffect(focusPaidTrigger) {
+        if (focusPaidTrigger > 0) {
+            paidBringIntoViewRequester.bringIntoView()
+            paidFocusRequester.requestFocus()
+        }
+    }
+
+    val paidVal = paidFieldValue.text.toLongOrNull() ?: 0L
     val changeVal = if (paymentMethod != "TEMPO" && paidVal > grandTotal) paidVal - grandTotal else 0L
 
     AlertDialog(
@@ -601,7 +654,13 @@ private fun CheckoutModalDialog(
                             selected = paymentMethod == m,
                             onClick = {
                                 paymentMethod = m
-                                paidText = if (m == "TEMPO") "0" else grandTotal.toString()
+                                selectedCashboxId = resolveCashboxIdForPaymentMethod(m, cashboxes, selectedCashboxId)
+                                val nextPaidText = if (m == "TEMPO") "0" else grandTotal.toString()
+                                paidFieldValue = TextFieldValue(
+                                    text = nextPaidText,
+                                    selection = TextRange(0, nextPaidText.length)
+                                )
+                                focusPaidTrigger++
                             },
                             label = { Text(m) }
                         )
@@ -620,13 +679,24 @@ private fun CheckoutModalDialog(
                 }
 
                 OutlinedTextField(
-                    value = paidText,
-                    onValueChange = { paidText = it.filter { ch -> ch.isDigit() } },
+                    value = paidFieldValue,
+                    onValueChange = { next ->
+                        val digits = next.text.filter { ch -> ch.isDigit() }
+                        paidFieldValue = next.copy(
+                            text = digits,
+                            selection = TextRange(
+                                next.selection.start.coerceIn(0, digits.length),
+                                next.selection.end.coerceIn(0, digits.length)
+                            )
+                        )
+                    },
                     label = { Text(if (paymentMethod == "TEMPO") "DP / Dibayar Awal (Rp)" else "Jumlah Bayar (Rp)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(paidBringIntoViewRequester)
+                        .focusRequester(paidFocusRequester)
                         .testTag("checkout_paid_input")
                 )
 

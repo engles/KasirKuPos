@@ -1,10 +1,12 @@
 package com.example
 
+import com.example.data.local.CashboxEntity
 import com.example.data.local.SaleEntity
 import com.example.data.local.SaleItemEntity
 import com.example.data.local.StoreSettingsEntity
 import com.example.ui.navigation.AppScreen
 import com.example.ui.navigation.RoleMenuDefaults
+import com.example.ui.screens.resolveCashboxIdForPaymentMethod
 import com.example.ui.viewmodel.PosViewModel
 import com.example.util.ReceiptPdfHelper
 import com.example.util.ReceiptShareHelper
@@ -109,8 +111,8 @@ class ExampleUnitTest {
     val taglineIdx = text.indexOf("Belanja Hemat Harian")
     val addrIdx = text.indexOf("Jl. Merdeka No. 88")
     assertTrue(taglineIdx >= 0 && addrIdx > taglineIdx)
-    assertEquals("14/12/2026 16:30", formatReceiptFooterTimestamp(cal.timeInMillis))
-    assertTrue(text.trimEnd().endsWith("14/12/2026 16:30"))
+    assertEquals("Di Cetak: 14/12/2026 16:30", formatReceiptFooterTimestamp(cal.timeInMillis))
+    assertTrue(text.trimEnd().endsWith("Di Cetak: 14/12/2026 16:30"))
   }
 
   @Test
@@ -120,5 +122,17 @@ class ExampleUnitTest {
     assertTrue(lines.size > 1)
     assertTrue(lines.all { it.length * 4f <= 100f })
     assertEquals(longFooter, lines.joinToString(" "))
+  }
+
+  @Test
+  fun resolveCashboxForPaymentMethod_selectsBankAndQrisProperly() {
+    val cashboxes = listOf(
+      CashboxEntity(id = 1, name = "Laci Kasir (Tunai)", type = "TUNAI", balance = 1000L),
+      CashboxEntity(id = 2, name = "Rekening Bank BCA", type = "BANK", balance = 5000L),
+      CashboxEntity(id = 3, name = "QRIS / E-Wallet", type = "EWALLET", balance = 2000L)
+    )
+    assertEquals(2L, resolveCashboxIdForPaymentMethod("TRANSFER", cashboxes, fallbackId = 1L))
+    assertEquals(3L, resolveCashboxIdForPaymentMethod("QRIS", cashboxes, fallbackId = 1L))
+    assertEquals(1L, resolveCashboxIdForPaymentMethod("TUNAI", cashboxes, fallbackId = 2L))
   }
 }
