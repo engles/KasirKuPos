@@ -8,6 +8,7 @@ import com.kasirkupos.ui.navigation.AppScreen
 import com.kasirkupos.ui.navigation.RoleMenuDefaults
 import com.kasirkupos.ui.screens.resolveCashboxIdForPaymentMethod
 import com.kasirkupos.ui.viewmodel.PosViewModel
+import com.kasirkupos.util.LocalSqliteBackupManager
 import com.kasirkupos.util.PythonAnywhereSqliteManager
 import com.kasirkupos.util.ReceiptPdfHelper
 import com.kasirkupos.util.ReceiptShareHelper
@@ -159,5 +160,20 @@ class ExampleUnitTest {
     assertTrue(PythonAnywhereSqliteManager.isValidSqliteHeader(validHeader))
     assertFalse(PythonAnywhereSqliteManager.isValidSqliteHeader("<html>error</html>".toByteArray()))
     assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.DATABASE_PYTHONANYWHERE.menuKey))
+  }
+
+  @Test
+  fun localSqliteBackupManager_generatesBackupFilenameAndValidatesRequiredTables() {
+    val name = LocalSqliteBackupManager.defaultBackupFileName(1765770600000L)
+    assertTrue(name.startsWith("kasirku_pos_backup_"))
+    assertTrue(name.endsWith(".db"))
+
+    val missingNone = LocalSqliteBackupManager.validateRequiredKasirKuTables(
+      listOf("products", "sales", "cashboxes", "operators", "store_settings", "customers")
+    )
+    assertTrue(missingNone.isEmpty())
+
+    val missingSome = LocalSqliteBackupManager.validateRequiredKasirKuTables(listOf("products", "sales"))
+    assertEquals(listOf("cashboxes", "operators", "store_settings"), missingSome)
   }
 }

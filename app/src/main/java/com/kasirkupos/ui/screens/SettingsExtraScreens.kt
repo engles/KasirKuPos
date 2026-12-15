@@ -2,12 +2,16 @@ package com.kasirkupos.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.location.LocationManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -39,16 +43,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.kasirkupos.MainActivity
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.navigation.AppScreen
 import com.kasirkupos.ui.navigation.RoleMenuDefaults
+import com.kasirkupos.ui.theme.SuccessGreen
 import com.kasirkupos.ui.viewmodel.PosViewModel
+import com.kasirkupos.util.LocalSqliteBackupManager
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -497,6 +505,28 @@ fun ResetDataScreen(viewModel: PosViewModel) {
 fun TransferDataScreen(viewModel: PosViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val backupState by viewModel.localBackupState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshLocalDatabaseSummary()
+    }
+
+    val backupSqliteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.backupSqliteToLocalUri(uri)
+        }
+    }
+
+    val restoreSqliteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val fileName = resolveUriDisplayName(context, uri)
+            viewModel.stageSqliteRestoreFromLocalUri(uri, fileName)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) {
@@ -526,13 +556,142 @@ fun TransferDataScreen(viewModel: PosViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Transfer Data (Backup & Restore)", "Pindahkan data produk, customer, dan supplier antar perangkat")
-        Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SectionHeader(
+            "Transfer Data (Backup & Restore)",
+            "Cadangkan atau pulihkan database SQLite utuh dan data master ke penyimpanan lokal"
+        )
+
+        if (backupState.isBusy || backupState.statusMessage.isNotBlank()) {
+            val containerColor = when {
+                backupState.isError -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            }
+            val contentColor = if (backupState.isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+            Surface(
+                color = containerColor,
+                contentColor = contentColor,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (backupState.isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = if (backupState.isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = if (backupState.isError) MaterialTheme.colorScheme.error else SuccessGreen
+                        )
+                    }
+                    Text(
+                        text = backupState.statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Backup & Restore Database SQLite (.db)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                val summary = backupState.localSummary
+                val sizeKb = (summary.fileSizeBytes / 1024L).coerceAtLeast(if (summary.fileSizeBytes > 0L) 1L else 0L)
+                Text(
+                    "Database aktif: ${summary.tableCount} tabel • ${summary.totalRows} baris ($sizeKb KB). " +
+                        "Simpan salinan file .db ke penyimpanan lokal perangkat atau pulihkan dari file backup .db.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Button(
+                    onClick = { backupSqliteLauncher.launch(LocalSqliteBackupManager.defaultBackupFileName()) },
+                    enabled = !backupState.isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("backup_sqlite_local_btn")
+                ) {
+                    Icon(Icons.Default.SaveAlt, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Backup Database SQLite ke Lokal")
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        restoreSqliteLauncher.launch(
+                            arrayOf(
+                                "application/octet-stream",
+                                "application/x-sqlite3",
+                                "application/vnd.sqlite3",
+                                "*/*"
+                            )
+                        )
+                    },
+                    enabled = !backupState.isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("restore_sqlite_local_btn")
+                ) {
+                    Icon(Icons.Default.Restore, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Restore Database SQLite dari Lokal")
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.ImportExport, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Text(
+                        "Transfer Data Master (.json)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    "Ekspor atau impor data kategori, produk, customer, dan supplier dalam format JSON.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
                     onClick = { exportLauncher.launch("kasirku_backup.json") },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    enabled = !backupState.isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("export_json_btn")
                 ) {
                     Icon(Icons.Default.UploadFile, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -540,7 +699,11 @@ fun TransferDataScreen(viewModel: PosViewModel) {
                 }
                 OutlinedButton(
                     onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    enabled = !backupState.isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("import_json_btn")
                 ) {
                     Icon(Icons.Default.Download, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -549,4 +712,59 @@ fun TransferDataScreen(viewModel: PosViewModel) {
             }
         }
     }
+
+    backupState.pendingRestoreInfo?.let { info ->
+        val sizeKb = (info.fileSizeBytes / 1024L).coerceAtLeast(1L)
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelStagedSqliteRestore() },
+            title = { Text("Pulihkan Database SQLite?") },
+            text = {
+                Text(
+                    "File: ${info.fileName} ($sizeKb KB)\n" +
+                        "Isi: ${info.tables.size} tabel, ${info.totalRows} total baris.\n\n" +
+                        "Database lokal saat ini akan digantikan oleh file backup ini (cadangan otomatis .bak tetap dibuat) dan aplikasi akan dimuat ulang."
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        viewModel.applyStagedSqliteRestore {
+                            val act = context.findActivity()
+                            val restartIntent = Intent(context, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            }
+                            context.startActivity(restartIntent)
+                            act?.finish()
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_restore_sqlite_local_btn")
+                ) { Text("Ya, Pulihkan Sekarang") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.cancelStagedSqliteRestore() }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+private fun resolveUriDisplayName(context: Context, uri: Uri): String {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "backup_sqlite.db"
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

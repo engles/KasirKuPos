@@ -1,6 +1,7 @@
 package com.kasirkupos.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kasirkupos.data.local.*
@@ -9,10 +10,13 @@ import com.kasirkupos.data.repository.PosRepository
 import com.kasirkupos.data.repository.PurchaseLineRequest
 import com.kasirkupos.util.BluetoothPrinterDevice
 import com.kasirkupos.util.BluetoothPrinterManager
+import com.kasirkupos.util.LocalDatabaseSummary
+import com.kasirkupos.util.LocalSqliteBackupManager
 import com.kasirkupos.util.PythonAnywhereConfig
 import com.kasirkupos.util.PythonAnywhereSqliteManager
 import com.kasirkupos.util.RemoteTableSummary
 import com.kasirkupos.util.SqliteQueryResult
+import com.kasirkupos.util.StagedSqliteRestoreInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -43,6 +47,14 @@ data class PythonAnywhereUiState(
     val selectedTable: String? = null,
     val queryResult: SqliteQueryResult? = null,
     val localTables: List<RemoteTableSummary> = emptyList()
+)
+
+data class LocalBackupUiState(
+    val localSummary: LocalDatabaseSummary = LocalDatabaseSummary(),
+    val isBusy: Boolean = false,
+    val statusMessage: String = "",
+    val isError: Boolean = false,
+    val pendingRestoreInfo: StagedSqliteRestoreInfo? = null
 )
 
 class PosViewModel(application: Application) : AndroidViewModel(application) {
@@ -106,6 +118,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pythonAnywhereState = MutableStateFlow(PythonAnywhereUiState())
     val pythonAnywhereState: StateFlow<PythonAnywhereUiState> = _pythonAnywhereState.asStateFlow()
+
+    private val _localBackupState = MutableStateFlow(LocalBackupUiState())
+    val localBackupState: StateFlow<LocalBackupUiState> = _localBackupState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -438,8 +453,89 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshLocalDatabaseSummary() {
         viewModelScope.launch(Dispatchers.IO) {
-            val localTables = runCatching { PythonAnywhereSqliteManager.inspectLocalAppTables(getApplication()) }.getOrDefault(emptyList())
+            val ctx = getApplication<Application>()
+            val localTables = runCatching { PythonAnywhereSqliteManager.inspectLocalAppTables(ctx) }.getOrDefault(emptyList())
+            val localSummary = runCatching { LocalSqliteBackupManager.getLocalDatabaseSummary(ctx) }
+                .getOrDefault(LocalDatabaseSummary())
             _pythonAnywhereState.update { it.copy(localTables = localTables) }
+            _localBackupState.update { it.copy(localSummary = localSummary) }
+        }
+    }
+
+    fun backupSqliteToLocalUri(destinationUri: Uri) {
+        _localBackupState.update {
+            it.copy(isBusy = true, isError = false, statusMessage = "Membuat backup database SQLite...")
+        }
+        viewModelScope.launch {
+            LocalSqliteBackupManager.backupDatabaseToUri(getApplication(), destinationUri)
+                .onSuccess { summary ->
+                    val sizeKb = (summary.fileSizeBytes / 1024L).coerceAtLeast(1L)
+                    val msg = "Backup SQLite tersimpan ($sizeKb KB, ${summary.tableCount} tabel, ${summary.totalRows} baris)"
+                    _localBackupState.update {
+                        it.copy(localSummary = summary, isBusy = false, isError = false, statusMessage = msg)
+                    }
+                    emitMessage(msg)
+                }
+                .onFailure { err ->
+                    val msg = "Gagal backup SQLite: ${err.message ?: "Terjadi kesalahan"}"
+                    _localBackupState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+                    emitMessage(msg)
+                }
+        }
+    }
+
+    fun stageSqliteRestoreFromLocalUri(sourceUri: Uri, displayName: String) {
+        _localBackupState.update {
+            it.copy(isBusy = true, isError = false, statusMessage = "Memeriksa file database SQLite...")
+        }
+        viewModelScope.launch {
+            LocalSqliteBackupManager.stageAndValidateRestoreUri(getApplication(), sourceUri, displayName)
+                .onSuccess { info ->
+                    _localBackupState.update {
+                        it.copy(
+                            isBusy = false,
+                            isError = false,
+                            statusMessage = "File ${info.fileName} valid dan siap dipulihkan",
+                            pendingRestoreInfo = info
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "File SQLite tidak valid"
+                    _localBackupState.update {
+                        it.copy(isBusy = false, isError = true, statusMessage = msg, pendingRestoreInfo = null)
+                    }
+                    emitMessage(msg)
+                }
+        }
+    }
+
+    fun cancelStagedSqliteRestore() {
+        LocalSqliteBackupManager.clearStagedRestore(getApplication())
+        _localBackupState.update { it.copy(pendingRestoreInfo = null) }
+    }
+
+    fun applyStagedSqliteRestore(onRestartRequired: () -> Unit) {
+        _localBackupState.update {
+            it.copy(
+                isBusy = true,
+                isError = false,
+                statusMessage = "Memulihkan database SQLite lokal...",
+                pendingRestoreInfo = null
+            )
+        }
+        viewModelScope.launch {
+            LocalSqliteBackupManager.applyStagedRestore(getApplication())
+                .onSuccess { msg ->
+                    _localBackupState.update { it.copy(isBusy = false, isError = false, statusMessage = msg) }
+                    emitMessage(msg)
+                    onRestartRequired()
+                }
+                .onFailure { err ->
+                    val msg = "Gagal restore SQLite: ${err.message ?: "Terjadi kesalahan"}"
+                    _localBackupState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+                    emitMessage(msg)
+                }
         }
     }
 
