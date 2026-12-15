@@ -1,0 +1,400 @@
+"""Flask backend server for KasirKu POS (SQLite sync, explorer, and POS REST API)."""
+
+import logging
+import os
+import tempfile
+from typing import Optional
+
+from dotenv import load_dotenv
+from flask import Flask, after_this_request, jsonify, request, send_file
+
+import db as pos_db
+from security import is_bearer_authorized, resolve_confined_path
+
+load_dotenv()
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_DB_PATH = os.path.join(BASE_DIR, "data", "kasirku_pos.db")
+
+logger = logging.getLogger("kasirku_backend")
+
+
+def parse_int_arg(raw_value: Optional[str], default: int, min_val: int, max_val: int) -> int:
+    try:
+        parsed = int(raw_value) if raw_value is not None else default
+    except (TypeError, ValueError):
+        parsed = default
+    return max(min_val, min(max_val, parsed))
+
+
+def resolve_database_path() -> str:
+    raw = (os.environ.get("KASIRKU_DB_PATH") or "").strip()
+    if not raw:
+        return os.path.realpath(DEFAULT_DB_PATH)
+    if os.path.isabs(raw):
+        normalized = os.path.realpath(raw)
+        if ".." in raw.split("/") or ".." in raw.split("\\"):
+            raise ValueError("KASIRKU_DB_PATH tidak boleh mengandung segmen '..'")
+        return normalized
+    return resolve_confined_path(BASE_DIR, raw)
+
+
+def create_app() -> Flask:
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB max SQLite upload
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.before_request
+    def verify_api_auth():
+        if not request.path.startswith("/api/"):
+            return None
+        expected_token = (os.environ.get("KASIRKU_API_TOKEN") or "").strip()
+        if not expected_token:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": "KASIRKU_API_TOKEN belum dikonfigurasi pada server",
+                    }
+                ),
+                503,
+            )
+        auth_header = request.headers.get("Authorization", "")
+        if not is_bearer_authorized(auth_header, expected_token):
+            return jsonify({"ok": False, "error": "Unauthorized"}), 401
+        return None
+
+    def db_path() -> str:
+        return resolve_database_path()
+
+    @app.get("/health")
+    def healthcheck():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        return jsonify({"ok": True, "service": "kasirku-pos-flask", "db_ready": os.path.isfile(path)})
+
+    # ------------------------------------------------------------------
+    # Android App SQLite Sync & Explorer Endpoints (WEB_APP Mode)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/sqlite/tables")
+    def sqlite_list_tables():
+        tables = pos_db.inspect_tables(db_path())
+        return jsonify({"ok": True, "tables": tables})
+
+    @app.post("/api/sqlite/query")
+    def sqlite_run_query():
+        data = request.get_json(silent=True) or {}
+        sql = data.get("sql")
+        if not isinstance(sql, str) or not sql.strip():
+            return jsonify({"ok": False, "error": "Parameter 'sql' wajib diisi"}), 400
+        try:
+            max_rows = int(data.get("limit", 200))
+        except (TypeError, ValueError):
+            max_rows = 200
+        try:
+            result = pos_db.run_read_only_query(db_path(), sql, max_rows=max_rows)
+            return jsonify({"ok": True, **result})
+        except ValueError as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+        except Exception:
+            logger.exception("SQLite query failed")
+            return jsonify({"ok": False, "error": "Query SQLite gagal dijalankan"}), 400
+
+    @app.get("/api/sqlite/download")
+    def sqlite_download_db():
+        snapshot_path = pos_db.create_consistent_snapshot(db_path())
+
+        @after_this_request
+        def cleanup(response):
+            try:
+                if os.path.exists(snapshot_path):
+                    os.remove(snapshot_path)
+            except OSError:
+                pass
+            return response
+
+        return send_file(
+            snapshot_path,
+            mimetype="application/octet-stream",
+            as_attachment=True,
+            download_name="kasirku_pos.db",
+        )
+
+    @app.post("/api/sqlite/upload")
+    def sqlite_upload_db():
+        uploaded = request.files.get("file") or request.files.get("content")
+        if uploaded is None:
+            return jsonify({"ok": False, "error": "File SQLite tidak ditemukan pada request"}), 400
+
+        fd, tmp_path = tempfile.mkstemp(prefix="kasirku_up_", suffix=".db")
+        os.close(fd)
+        try:
+            uploaded.save(tmp_path)
+            tables = pos_db.replace_database_atomically(db_path(), tmp_path)
+            return jsonify({"ok": True, "tables": tables})
+        except ValueError as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+        except Exception:
+            logger.exception("SQLite upload failed")
+            return jsonify({"ok": False, "error": "Gagal memproses upload database SQLite"}), 500
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+    # ------------------------------------------------------------------
+    # POS REST API Endpoints
+    # ------------------------------------------------------------------
+
+    @app.get("/api/dashboard/summary")
+    def dashboard_summary():
+        return jsonify({"ok": True, "summary": pos_db.get_dashboard_summary(db_path())})
+
+    @app.get("/api/products")
+    def get_products():
+        search = request.args.get("q", "")
+        raw_cat = request.args.get("categoryId")
+        category_id: Optional[int] = int(raw_cat) if raw_cat and raw_cat.isdigit() else None
+        products = pos_db.list_products(db_path(), search=search, category_id=category_id)
+        return jsonify({"ok": True, "products": products})
+
+    @app.post("/api/products")
+    def create_product():
+        payload = request.get_json(silent=True) or {}
+        try:
+            saved = pos_db.save_product(db_path(), payload)
+            return jsonify({"ok": True, "product": saved}), 201
+        except (ValueError, TypeError) as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+
+    @app.put("/api/products/<int:product_id>")
+    def update_product(product_id: int):
+        payload = request.get_json(silent=True) or {}
+        try:
+            saved = pos_db.save_product(db_path(), payload, product_id=product_id)
+            return jsonify({"ok": True, "product": saved})
+        except LookupError as err:
+            return jsonify({"ok": False, "error": str(err)}), 404
+        except (ValueError, TypeError) as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+
+    @app.delete("/api/products/<int:product_id>")
+    def remove_product(product_id: int):
+        try:
+            pos_db.delete_product(db_path(), product_id)
+            return jsonify({"ok": True})
+        except LookupError as err:
+            return jsonify({"ok": False, "error": str(err)}), 404
+
+    @app.get("/api/categories")
+    def get_categories():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [pos_db.row_to_dict(r) for r in conn.execute("SELECT * FROM categories ORDER BY name ASC").fetchall()]
+        return jsonify({"ok": True, "categories": rows})
+
+    @app.post("/api/categories")
+    def create_category():
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        color_hex = str(payload.get("colorHex", "#0B6E4F")).strip() or "#0B6E4F"
+        if not name:
+            return jsonify({"ok": False, "error": "Nama kategori wajib diisi"}), 400
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_rw_connection(path) as conn:
+            cur = conn.execute("INSERT INTO categories (name, colorHex) VALUES (?, ?)", (name, color_hex))
+            row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return jsonify({"ok": True, "category": pos_db.row_to_dict(row)}), 201
+
+    @app.get("/api/customers")
+    def get_customers():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [pos_db.row_to_dict(r) for r in conn.execute("SELECT * FROM customers ORDER BY name ASC").fetchall()]
+        return jsonify({"ok": True, "customers": rows})
+
+    @app.post("/api/customers")
+    def create_customer():
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            return jsonify({"ok": False, "error": "Nama customer wajib diisi"}), 400
+        try:
+            price_level_id = int(payload.get("priceLevelId", 1))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "priceLevelId harus berupa angka"}), 400
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_rw_connection(path) as conn:
+            cur = conn.execute(
+                "INSERT INTO customers (name, phone, address, priceLevelId, notes) VALUES (?, ?, ?, ?, ?)",
+                (
+                    name,
+                    str(payload.get("phone", "")).strip(),
+                    str(payload.get("address", "")).strip(),
+                    price_level_id,
+                    str(payload.get("notes", "")).strip(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM customers WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return jsonify({"ok": True, "customer": pos_db.row_to_dict(row)}), 201
+
+    @app.get("/api/suppliers")
+    def get_suppliers():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [pos_db.row_to_dict(r) for r in conn.execute("SELECT * FROM suppliers ORDER BY name ASC").fetchall()]
+        return jsonify({"ok": True, "suppliers": rows})
+
+    @app.get("/api/sales")
+    def get_sales():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        limit = parse_int_arg(request.args.get("limit"), default=50, min_val=1, max_val=200)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [
+                pos_db.row_to_dict(r)
+                for r in conn.execute("SELECT * FROM sales ORDER BY timestamp DESC LIMIT ?", (limit,)).fetchall()
+            ]
+        return jsonify({"ok": True, "sales": rows})
+
+    @app.get("/api/sales/<int:sale_id>")
+    def get_sale_detail(sale_id: int):
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            sale = conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
+            if sale is None:
+                return jsonify({"ok": False, "error": "Transaksi penjualan tidak ditemukan"}), 404
+            items = conn.execute("SELECT * FROM sale_items WHERE saleId = ? ORDER BY id ASC", (sale_id,)).fetchall()
+        data = pos_db.row_to_dict(sale)
+        data["items"] = [pos_db.row_to_dict(i) for i in items]
+        return jsonify({"ok": True, "sale": data})
+
+    @app.post("/api/sales")
+    def create_sale():
+        payload = request.get_json(silent=True) or {}
+        try:
+            sale = pos_db.create_sale_transaction(db_path(), payload)
+            return jsonify({"ok": True, "sale": sale}), 201
+        except LookupError as err:
+            return jsonify({"ok": False, "error": str(err)}), 404
+        except (ValueError, TypeError) as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+
+    @app.get("/api/cashboxes")
+    def get_cashboxes():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [pos_db.row_to_dict(r) for r in conn.execute("SELECT * FROM cashboxes ORDER BY id ASC").fetchall()]
+        return jsonify({"ok": True, "cashboxes": rows})
+
+    @app.get("/api/cashflows")
+    def get_cashflows():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        limit = parse_int_arg(request.args.get("limit"), default=100, min_val=1, max_val=200)
+        with pos_db.open_ro_connection(path) as conn:
+            rows = [
+                pos_db.row_to_dict(r)
+                for r in conn.execute("SELECT * FROM cash_flows ORDER BY timestamp DESC LIMIT ?", (limit,)).fetchall()
+            ]
+        return jsonify({"ok": True, "cashflows": rows})
+
+    @app.get("/api/debts")
+    def get_debts():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        debt_type = (request.args.get("type") or "").strip().upper()
+        with pos_db.open_ro_connection(path) as conn:
+            if debt_type in {"HUTANG", "PIUTANG"}:
+                rows = [
+                    pos_db.row_to_dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM debts_receivables WHERE type = ? ORDER BY timestamp DESC", (debt_type,)
+                    ).fetchall()
+                ]
+            else:
+                rows = [
+                    pos_db.row_to_dict(r)
+                    for r in conn.execute("SELECT * FROM debts_receivables ORDER BY timestamp DESC").fetchall()
+                ]
+        return jsonify({"ok": True, "records": rows})
+
+    @app.post("/api/debts/<int:record_id>/pay")
+    def pay_debt(record_id: int):
+        payload = request.get_json(silent=True) or {}
+        try:
+            amount = int(payload.get("amount", 0))
+            cashbox_id = int(payload.get("cashboxId", 1))
+            operator_name = str(payload.get("operatorName", "Admin")).strip()
+            updated = pos_db.pay_debt_or_receivable(db_path(), record_id, amount, cashbox_id, operator_name)
+            return jsonify({"ok": True, "record": updated})
+        except LookupError as err:
+            return jsonify({"ok": False, "error": str(err)}), 404
+        except (ValueError, TypeError) as err:
+            return jsonify({"ok": False, "error": str(err)}), 400
+
+    @app.get("/api/settings")
+    def get_settings():
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_ro_connection(path) as conn:
+            row = conn.execute("SELECT * FROM store_settings WHERE id = 1").fetchone()
+        return jsonify({"ok": True, "settings": pos_db.row_to_dict(row) if row else {}})
+
+    @app.put("/api/settings")
+    def update_settings():
+        payload = request.get_json(silent=True) or {}
+        allowed = {
+            "storeName",
+            "tagline",
+            "phone",
+            "email",
+            "address",
+            "city",
+            "postalCode",
+            "taxPercent",
+            "queuePrefix",
+            "autoResetQueueDaily",
+            "receiptFooter",
+        }
+        updates = {}
+        for k, v in payload.items():
+            if k in allowed and isinstance(v, (str, int, float, bool)):
+                updates[k] = int(v) if isinstance(v, bool) else v
+        if not updates:
+            return jsonify({"ok": False, "error": "Tidak ada field pengaturan yang diperbarui"}), 400
+
+        set_clause = ", ".join(f'"{k}" = ?' for k in updates.keys())
+        values = list(updates.values())
+        path = db_path()
+        pos_db.ensure_db_initialized(path)
+        with pos_db.open_rw_connection(path) as conn:
+            conn.execute(f"UPDATE store_settings SET {set_clause} WHERE id = 1", values)
+            row = conn.execute("SELECT * FROM store_settings WHERE id = 1").fetchone()
+        return jsonify({"ok": True, "settings": pos_db.row_to_dict(row)})
+
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "5000"))
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(host="0.0.0.0", port=port, debug=debug)
