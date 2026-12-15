@@ -513,57 +513,36 @@ internal fun CheckoutModalDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Paper Receipt Payment Summary Card (returned to previous bottom position, without item list)
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = ReceiptPaperBg,
-                        contentColor = ReceiptPaperInk,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ReceiptPaperBorder)
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                settings.storeName.uppercase(),
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            if (settings.tagline.isNotBlank()) {
-                                Text(
-                                    settings.tagline,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    textAlign = TextAlign.Center
-                                )
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text("Subtotal")
+                                Text(formatRupiah(subtotal), fontFamily = JetBrainsMonoFamily)
                             }
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
-
-                            ReceiptPaperRow("Kasir", operatorName)
-                            ReceiptPaperRow("Pelanggan", customerName)
-                            ReceiptPaperRow("Total Item", "$totalQty pcs")
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
-
-                            ReceiptPaperRow("Subtotal", formatRupiah(subtotal))
                             if (totalDiscount > 0L) {
-                                ReceiptPaperRow("Total Diskon", "-${formatRupiah(totalDiscount)}")
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Total Diskon")
+                                    Text("-${formatRupiah(totalDiscount)}", fontFamily = JetBrainsMonoFamily)
+                                }
                             }
                             if (taxAmount > 0L) {
-                                ReceiptPaperRow("Pajak ($taxPercent%)", formatRupiah(taxAmount))
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Pajak ($taxPercent%)")
+                                    Text(formatRupiah(taxAmount), fontFamily = JetBrainsMonoFamily)
+                                }
                             }
-                            Spacer(Modifier.height(4.dp))
-                            ReceiptPaperRow("TOTAL BAYAR", formatRupiah(grandTotal), bold = true)
-                            ReceiptPaperRow("Bayar ($paymentMethod)", formatRupiah(paidVal))
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text("TOTAL BAYAR", fontWeight = FontWeight.Bold)
+                                Text(formatRupiah(grandTotal), fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+                            }
                             if (paymentMethod != "TEMPO") {
-                                ReceiptPaperRow(
-                                    "Kembalian",
-                                    formatRupiah(changeVal),
-                                    bold = changeVal > 0L,
-                                    rightColor = if (changeVal > 0L) MaterialTheme.colorScheme.primary else ReceiptPaperInk
-                                )
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Kembalian")
+                                    Text(formatRupiah(changeVal), fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
