@@ -48,7 +48,10 @@ fun KategoriProdukScreen(viewModel: PosViewModel) {
         Column(Modifier.fillMaxSize().padding(padding).padding(14.dp)) {
             SectionHeader("Kategori Produk", "Kelompokkan barang dagangan Anda")
             Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 88.dp)
+            ) {
                 items(categories, key = { it.id }) { cat ->
                     val count = products.count { it.categoryId == cat.id }
                     Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
@@ -107,47 +110,57 @@ fun DataProdukScreen(viewModel: PosViewModel) {
         else products.filter { it.name.lowercase().contains(q) || it.barcode.lowercase().contains(q) || it.sku.lowercase().contains(q) }
     }
 
-    Scaffold(
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { editingProduct = null; showForm = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Tambah Produk") },
-                modifier = Modifier.testTag("add_product_fab")
-            )
-        }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(14.dp)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Cari nama, SKU, atau barcode...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-            if (filtered.isEmpty()) {
-                EmptyStateView(Icons.Default.Inventory2, "Belum Ada Produk", "Tambahkan produk pertama Anda menggunakan tombol +.")
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(filtered, key = { it.id }) { prod ->
-                        val catName = categories.firstOrNull { it.id == prod.categoryId }?.name ?: "-"
-                        Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(prod.name, fontWeight = FontWeight.Bold)
-                                    Text("$catName • Barcode: ${prod.barcode.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        "Beli: ${formatRupiah(prod.buyPrice)} | Jual: ${formatRupiah(prod.sellPrice)} | Stok: ${prod.stock} ${prod.unit}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily
-                                    )
-                                }
-                                Row {
-                                    IconButton(onClick = { editingProduct = prod; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
-                                    IconButton(onClick = { scope.launch { viewModel.repo.deleteProduct(prod) } }) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = MaterialTheme.colorScheme.error) }
-                                }
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        SectionHeader(
+            title = "Data Produk (${filtered.size})",
+            subtitle = "Kelola daftar barang, harga, dan stok",
+            action = {
+                Button(
+                    onClick = { editingProduct = null; showForm = true },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("add_product_fab")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tambah Produk")
+                }
+            }
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Cari nama, SKU, atau barcode...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
+        if (filtered.isEmpty()) {
+            EmptyStateView(Icons.Default.Inventory2, "Belum Ada Produk", "Tambahkan produk pertama Anda menggunakan tombol Tambah Produk.")
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(filtered, key = { it.id }) { prod ->
+                    val catName = categories.firstOrNull { it.id == prod.categoryId }?.name ?: "-"
+                    Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(prod.name, fontWeight = FontWeight.Bold)
+                                Text("$catName • Barcode: ${prod.barcode.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "Beli: ${formatRupiah(prod.buyPrice)} | Jual: ${formatRupiah(prod.sellPrice)} | Stok: ${prod.stock} ${prod.unit}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = JetBrainsMonoFamily
+                                )
+                            }
+                            Row {
+                                IconButton(onClick = { editingProduct = prod; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
+                                IconButton(onClick = { scope.launch { viewModel.repo.deleteProduct(prod) } }) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
@@ -358,7 +371,10 @@ fun PaketDiskonScreen(viewModel: PosViewModel) {
         Column(Modifier.fillMaxSize().padding(padding).padding(14.dp)) {
             SectionHeader("Paket Diskon", "Atur promo persentase atau potongan harga di kasir")
             Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 88.dp)
+            ) {
                 items(packages, key = { it.id }) { pkg ->
                     Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -457,7 +473,10 @@ fun LevelHargaScreen(viewModel: PosViewModel) {
         Column(Modifier.fillMaxSize().padding(padding).padding(14.dp)) {
             SectionHeader("Level Harga", "Atur tingkatan harga (Ecer, Reseller, Grosir) & harga khusus produk")
             Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 88.dp)
+            ) {
                 items(priceLevels, key = { it.id }) { lvl ->
                     Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
