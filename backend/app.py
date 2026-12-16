@@ -133,11 +133,14 @@ def create_app() -> Flask:
         if uploaded is None:
             return jsonify({"ok": False, "error": "File SQLite tidak ditemukan pada request"}), 400
 
-        fd, tmp_path = tempfile.mkstemp(prefix="kasirku_up_", suffix=".db")
+        target_path = db_path()
+        target_dir = os.path.dirname(target_path) or BASE_DIR
+        os.makedirs(target_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".kasirku_up_", suffix=".db", dir=target_dir)
         os.close(fd)
         try:
             uploaded.save(tmp_path)
-            tables = pos_db.replace_database_atomically(db_path(), tmp_path)
+            tables = pos_db.replace_database_atomically(target_path, tmp_path)
             return jsonify({"ok": True, "tables": tables})
         except ValueError as err:
             return jsonify({"ok": False, "error": str(err)}), 400

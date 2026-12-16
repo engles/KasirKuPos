@@ -1,11 +1,13 @@
 """Automated tests for KasirKu POS Flask backend modules."""
 
+import errno
 import os
 import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
@@ -133,6 +135,26 @@ class BackendSecurityAndDbTests(unittest.TestCase):
         conn.close()
         ok, _, _ = validate_uploaded_sqlite(empty_db)
         self.assertFalse(ok)
+
+    def test_replace_database_atomically_handles_cross_device_exdev(self):
+        src_snapshot = pos_db.create_consistent_snapshot(self.db_path)
+        target_dir = os.path.join(self.tmp_dir, "nested", "data")
+        target_db = os.path.join(target_dir, "kasirku_pos.db")
+        real_replace = os.replace
+
+        def exdev_on_first_call(src, dst):
+            if src == src_snapshot:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real_replace(src, dst)
+
+        try:
+            with mock.patch("db.os.replace", side_effect=exdev_on_first_call):
+                tables = pos_db.replace_database_atomically(target_db, src_snapshot)
+            self.assertIn("products", tables)
+            self.assertTrue(os.path.isfile(target_db))
+        finally:
+            if os.path.exists(src_snapshot):
+                os.remove(src_snapshot)
 
 
 if __name__ == "__main__":

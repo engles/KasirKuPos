@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime
+import errno
 import os
 import shutil
 import sqlite3
@@ -109,7 +110,24 @@ def replace_database_atomically(db_path: str, uploaded_tmp_path: str) -> List[st
         checkpoint_wal(real_path)
         shutil.copy2(real_path, real_path + ".bak")
 
-    os.replace(uploaded_tmp_path, real_path)
+    try:
+        os.replace(uploaded_tmp_path, real_path)
+    except OSError as err:
+        if err.errno != errno.EXDEV:
+            raise
+        # Source and destination are on different filesystems (e.g. /tmp -> /home);
+        # copy into a temporary file on the destination filesystem first, then atomic-replace.
+        fd, same_fs_tmp = tempfile.mkstemp(prefix=".kasirku_swap_", suffix=".db", dir=parent or ".")
+        os.close(fd)
+        try:
+            shutil.copy2(uploaded_tmp_path, same_fs_tmp)
+            os.replace(same_fs_tmp, real_path)
+        finally:
+            if os.path.exists(same_fs_tmp):
+                try:
+                    os.remove(same_fs_tmp)
+                except OSError:
+                    pass
     for suffix in ("-wal", "-shm"):
         sidecar = real_path + suffix
         if os.path.exists(sidecar):
