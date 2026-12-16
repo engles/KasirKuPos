@@ -347,4 +347,36 @@ class ExampleUnitTest {
     assertEquals(29000L, snapshot.totalProfit)
     assertEquals(8, snapshot.totalNetQty)
   }
+
+  @Test
+  fun lanSyncedSaleItem_resolvesProductByIdBarcodeAndNameFallback() {
+    val serverProducts = listOf(
+      com.kasirkupos.data.local.ProductEntity(
+        id = 101L, barcode = "8991001", sku = "SKU-1", name = "Minyak Kita 1L",
+        categoryId = 1L, buyPrice = 15000L, sellPrice = 18000L, stock = 10
+      ),
+      com.kasirkupos.data.local.ProductEntity(
+        id = 102L, barcode = "", sku = "SKU-2", name = "Gula Pasir 1Kg",
+        categoryId = 1L, buyPrice = 14000L, sellPrice = 17000L, stock = 20
+      )
+    )
+
+    // Matches by exact ID when consistent
+    val byId = com.kasirkupos.data.repository.PosRepository.resolveProductForSyncedSaleItem(
+      products = serverProducts, productId = 101L, barcode = "8991001", productName = "Minyak Kita 1L"
+    )
+    assertEquals(101L, byId?.id)
+
+    // Falls back to barcode when Client/Server product IDs differ
+    val byBarcode = com.kasirkupos.data.repository.PosRepository.resolveProductForSyncedSaleItem(
+      products = serverProducts, productId = 999L, barcode = "8991001", productName = "Minyak Kita"
+    )
+    assertEquals(101L, byBarcode?.id)
+
+    // Falls back to product name when barcode is empty and IDs differ
+    val byName = com.kasirkupos.data.repository.PosRepository.resolveProductForSyncedSaleItem(
+      products = serverProducts, productId = 888L, barcode = "", productName = "gula pasir 1kg"
+    )
+    assertEquals(102L, byName?.id)
+  }
 }

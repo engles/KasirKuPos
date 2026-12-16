@@ -1001,12 +1001,13 @@ class PosRepository(private val db: AppDatabase) {
                     rawSale.copy(id = 0L, invoiceNo = invoice, queueNumber = resolvedQueue)
                 )
                 val mappedItems = rawItems.map { item ->
-                    val byId = if (item.productId > 0L) dao.getProductById(item.productId) else null
-                    val matchedProduct = when {
-                        byId != null && (item.barcode.isBlank() || byId.barcode.equals(item.barcode, ignoreCase = true) || byId.name.equals(item.productName, ignoreCase = true)) -> byId
-                        item.barcode.isNotBlank() -> dao.getProductByBarcode(item.barcode) ?: byId
-                        else -> byId
-                    }
+                    val allProductsSnapshot = dao.getAllProducts()
+                    val matchedProduct = resolveProductForSyncedSaleItem(
+                        products = allProductsSnapshot,
+                        productId = item.productId,
+                        barcode = item.barcode,
+                        productName = item.productName
+                    )
                     val resolvedProductId = matchedProduct?.id ?: item.productId
                     if (matchedProduct != null && item.qty > 0) {
                         val newStock = (matchedProduct.stock - item.qty).coerceAtLeast(0)
@@ -1170,7 +1171,8 @@ class PosRepository(private val db: AppDatabase) {
     suspend fun applyPartialLanSyncFromClient(
         changedTables: Set<String>,
         snapshot: LanFullStateSnapshot
-    ) = db.withTransaction {
+    ) = queueMutex.withLock {
+        db.withTransaction {
         if ("categories" in changedTables) {
             dao.clearCategories()
             if (snapshot.categories.isNotEmpty()) dao.insertCategories(snapshot.categories)
@@ -1251,8 +1253,21 @@ class PosRepository(private val db: AppDatabase) {
                     val newSaleId = dao.insertSale(sale.copy(id = 0L, queueNumber = resolvedQueue))
                     val items = itemsBySaleId[sale.id].orEmpty().map { it.copy(id = 0L, saleId = newSaleId) }
                     if (items.isNotEmpty()) dao.insertSaleItems(items)
-                } else if (existing.status != sale.status) {
-                    dao.updateSale(existing.copy(status = sale.status))
+                } else {
+                    if (existing.status != sale.status) {
+                        dao.updateSale(existing.copy(status = sale.status))
+                    }
+                    val existingItems = dao.getSaleItemsBySaleId(existing.id)
+                    val incomingItems = itemsBySaleId[sale.id].orEmpty()
+                    existingItems.forEachIndexed { idx, exItem ->
+                        val matchedIn = incomingItems.firstOrNull {
+                            (it.barcode.isNotBlank() && it.barcode.equals(exItem.barcode, ignoreCase = true)) ||
+                                it.productName.equals(exItem.productName, ignoreCase = true)
+                        } ?: incomingItems.getOrNull(idx)
+                        if (matchedIn != null && matchedIn.returnedQty != exItem.returnedQty) {
+                            dao.updateSaleItem(exItem.copy(returnedQty = matchedIn.returnedQty))
+                        }
+                    }
                 }
             }
         }
@@ -1304,9 +1319,38 @@ class PosRepository(private val db: AppDatabase) {
                 )
             )
         }
+        }
     }
 
     companion object {
+        fun resolveProductForSyncedSaleItem(
+            products: List<ProductEntity>,
+            productId: Long,
+            barcode: String,
+            productName: String
+        ): ProductEntity? {
+            val cleanBarcode = barcode.trim()
+            val cleanName = productName.trim()
+            val byId = if (productId > 0L) products.firstOrNull { it.id == productId } else null
+            if (byId != null && (
+                    cleanBarcode.isBlank() ||
+                        byId.barcode.trim().equals(cleanBarcode, ignoreCase = true) ||
+                        byId.name.trim().equals(cleanName, ignoreCase = true)
+                    )
+            ) {
+                return byId
+            }
+            if (cleanBarcode.isNotBlank()) {
+                val byBarcode = products.firstOrNull { it.barcode.trim().equals(cleanBarcode, ignoreCase = true) }
+                if (byBarcode != null) return byBarcode
+            }
+            if (cleanName.isNotBlank()) {
+                val byName = products.firstOrNull { it.name.trim().equals(cleanName, ignoreCase = true) }
+                if (byName != null) return byName
+            }
+            return byId
+        }
+
         fun formatQueueLabelStatic(prefix: String, num: Int): String {
             val p = prefix.ifBlank { "A" }.trim()
             return "$p-${num.toString().padStart(3, '0')}"

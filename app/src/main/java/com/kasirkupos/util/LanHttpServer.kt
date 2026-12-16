@@ -165,6 +165,7 @@ class LanHttpServer(
                 )
             }
         } catch (err: Exception) {
+            onActivityLog("Gagal proses request dari $remoteIp: ${err.message ?: err.javaClass.simpleName}")
             runCatching {
                 writeJsonResponse(
                     socket.getOutputStream(),
@@ -237,7 +238,11 @@ class LanHttpServer(
 
     private suspend fun handleAllocateQueueNumber(output: OutputStream, remoteIp: String) {
         val queueNumber = onAllocateQueueNumber()
-        val newRev = notifyLocalDataChanged()
+        // Do NOT bump revisionFlow here: incrementing revision on queue allocation causes the
+        // requesting client's realtime listener to pull full server state before checkoutSale
+        // finishes saving & pushing the sale, wiping the local transaction. Revision is bumped
+        // once the completed sale is imported via /api/lan/sales.
+        val currentRev = revisionFlow.value
         onActivityLog("Antrian $queueNumber diberikan ke Client $remoteIp")
         writeJsonResponse(
             output,
@@ -246,7 +251,7 @@ class LanHttpServer(
             JSONObject()
                 .put("ok", true)
                 .put("queueNumber", queueNumber)
-                .put("revision", newRev)
+                .put("revision", currentRev)
         )
     }
 
