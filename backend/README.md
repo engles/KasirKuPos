@@ -28,6 +28,10 @@ python app.py
 3. Pada file WSGI PythonAnywhere, arahkan ke `/home/<username>/kasirku_backend/wsgi.py` dan atur environment variable:
    - `KASIRKU_DB_PATH=/home/<username>/kasirku_pos.db`
    - `KASIRKU_API_TOKEN=<token_rahasia_anda>`
+
+# Arahkan ke folder proyek tempat file .env berada
+`project_folder = os.path.expanduser('~/nama-proyek')  # Sesuaikan nama foldernya
+load_dotenv(os.path.join(project_folder, '.env'))`
 4. Reload Web App di dashboard PythonAnywhere, lalu di aplikasi Android buka menu **Database PythonAnywhere → Web App API (Flask)**, masukkan URL `https://<username>.pythonanywhere.com` dan API Token yang sama.
 
 ## Daftar Endpoint Utama
