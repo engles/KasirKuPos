@@ -63,7 +63,7 @@ class PosRepository(private val db: AppDatabase) {
         db.withTransaction {
             if (dao.getStoreSettings() == null) {
                 val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                dao.insertStoreSettings(StoreSettingsEntity(id = 1, lastQueueDate = today))
+                dao.insertStoreSettings(StoreSettingsEntity(id = 1, lastQueueDate = today, currentOperatorId = 0L))
             }
 
             if (dao.getAllOperators().isEmpty()) {
@@ -164,6 +164,13 @@ class PosRepository(private val db: AppDatabase) {
     suspend fun logoutOperator() {
         val settings = dao.getStoreSettings() ?: StoreSettingsEntity()
         dao.insertStoreSettings(settings.copy(currentOperatorId = 0L))
+    }
+
+    suspend fun ensureLoggedOut() {
+        val settings = dao.getStoreSettings() ?: return
+        if (settings.currentOperatorId != 0L) {
+            dao.insertStoreSettings(settings.copy(currentOperatorId = 0L))
+        }
     }
 
     suspend fun updateOperatorPin(operatorId: Long, newPin: String) {

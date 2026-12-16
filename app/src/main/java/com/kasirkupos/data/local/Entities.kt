@@ -250,5 +250,5 @@ data class StoreSettingsEntity(
     val kasirMenuKeys: String = "penjualan,retur_penjualan,piutang,data_produk,data_stok,data_customer,cashbox,arus_uang,laporan_harian,pengaturan_printer,pengaturan_mode,pengaturan_password,about",
     val termsText: String = "1. Simpan struk sebagai bukti transaksi resmi.\n2. Retur barang maksimal 3 hari dengan kondisi segel utuh.\n3. Pembayaran tempo wajib dilunasi sesuai jatuh tempo.",
     val uploadEndpointUrl: String = "",
-    val currentOperatorId: Long = 1L
+    val currentOperatorId: Long = 0L
 )

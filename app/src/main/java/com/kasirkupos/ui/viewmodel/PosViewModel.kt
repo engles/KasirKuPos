@@ -8,6 +8,7 @@ import com.kasirkupos.data.local.*
 import com.kasirkupos.data.repository.CartLineRequest
 import com.kasirkupos.data.repository.PosRepository
 import com.kasirkupos.data.repository.PurchaseLineRequest
+import com.kasirkupos.util.AuthPreferences
 import com.kasirkupos.util.BluetoothPrinterDevice
 import com.kasirkupos.util.BluetoothPrinterManager
 import com.kasirkupos.util.DiscoveredLanServer
@@ -145,6 +146,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+    private val _autoLoginEnabled = MutableStateFlow(AuthPreferences.isAutoLoginEnabled(application))
+    val autoLoginEnabled: StateFlow<Boolean> = _autoLoginEnabled.asStateFlow()
+
     private val _pythonAnywhereState = MutableStateFlow(PythonAnywhereUiState())
     val pythonAnywhereState: StateFlow<PythonAnywhereUiState> = _pythonAnywhereState.asStateFlow()
 
@@ -230,6 +234,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                     _restartAppRequired.tryEmit(Unit)
                     return@launch
                 }
+            }
+            if (!AuthPreferences.isAutoLoginEnabled(ctx)) {
+                repo.ensureLoggedOut()
             }
             _isInitialized.value = true
             db.invalidationTracker.addObserver(dbInvalidationObserver)
@@ -508,10 +515,24 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun login(username: String, pin: String, onResult: (Boolean) -> Unit) {
+    fun setAutoLoginEnabled(enabled: Boolean) {
+        AuthPreferences.setAutoLoginEnabled(getApplication(), enabled)
+        _autoLoginEnabled.value = enabled
+    }
+
+    fun login(
+        username: String,
+        pin: String,
+        autoLogin: Boolean = _autoLoginEnabled.value,
+        onResult: (Boolean) -> Unit
+    ) {
         viewModelScope.launch {
             val op = repo.loginOperator(username, pin)
             if (op != null) {
+                val ctx = getApplication<Application>()
+                AuthPreferences.setAutoLoginEnabled(ctx, autoLogin)
+                AuthPreferences.setLastUsername(ctx, op.username)
+                _autoLoginEnabled.value = autoLogin
                 emitMessage("Selamat datang, ${op.name}")
                 onResult(true)
             } else {

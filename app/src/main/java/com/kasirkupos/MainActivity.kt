@@ -31,6 +31,7 @@ import com.kasirkupos.ui.navigation.RoleMenuDefaults
 import com.kasirkupos.ui.screens.*
 import com.kasirkupos.ui.theme.KasirKuTheme
 import com.kasirkupos.ui.viewmodel.PosViewModel
+import com.kasirkupos.util.AuthPreferences
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
             val operators by viewModel.operators.collectAsStateWithLifecycle()
             val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
             val isInitialized by viewModel.isInitialized.collectAsStateWithLifecycle()
+            val autoLoginEnabled by viewModel.autoLoginEnabled.collectAsStateWithLifecycle()
             val receiptPreview by viewModel.receiptPreview.collectAsStateWithLifecycle()
             val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()
 
@@ -68,10 +70,13 @@ class MainActivity : ComponentActivity() {
                         CircularProgressIndicator()
                     }
                 } else if (currentOperator == null) {
+                    val savedUsername = remember { AuthPreferences.getLastUsername(this@MainActivity) }
                     LoginScreen(
                         settings = settings,
                         operators = operators,
-                        onLogin = { u, p, cb -> viewModel.login(u, p, cb) }
+                        initialUsername = savedUsername,
+                        initialAutoLogin = autoLoginEnabled,
+                        onLogin = { u, p, auto, cb -> viewModel.login(u, p, auto, cb) }
                     )
                 } else {
                     KasirMainShell(

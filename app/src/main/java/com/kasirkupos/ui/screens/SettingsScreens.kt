@@ -96,6 +96,7 @@ fun PengaturanTokoScreen(viewModel: PosViewModel) {
 @Composable
 fun PengaturanPasswordScreen(viewModel: PosViewModel) {
     val currentOp by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val autoLoginEnabled by viewModel.autoLoginEnabled.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var oldPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
@@ -103,6 +104,35 @@ fun PengaturanPasswordScreen(viewModel: PosViewModel) {
 
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader("Pengaturan Password / PIN", "Ubah PIN operator aktif: ${currentOp?.name ?: "-"}")
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto Login", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Masuk otomatis ke operator terakhir saat aplikasi dibuka",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = autoLoginEnabled,
+                    onCheckedChange = { checked ->
+                        viewModel.setAutoLoginEnabled(checked)
+                        viewModel.emitMessage(if (checked) "Auto Login diaktifkan" else "Auto Login dinonaktifkan")
+                    },
+                    modifier = Modifier.testTag("settings_autologin_switch")
+                )
+            }
+        }
         OutlinedTextField(value = oldPin, onValueChange = { oldPin = it }, label = { Text("PIN Lama") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = newPin, onValueChange = { newPin = it }, label = { Text("PIN Baru") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = confirmPin, onValueChange = { confirmPin = it }, label = { Text("Konfirmasi PIN Baru") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
