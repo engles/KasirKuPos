@@ -58,6 +58,19 @@ class PosRepository(private val db: AppDatabase) {
 
     suspend fun seedIfNeeded() = seedMutex.withLock {
         val existingSettings = dao.getStoreSettings()
+        if (existingSettings != null &&
+            existingSettings.address == "Jl. Merdeka No. 88" &&
+            existingSettings.city == "Jakarta" &&
+            existingSettings.postalCode == "10110"
+        ) {
+            dao.insertStoreSettings(
+                existingSettings.copy(
+                    address = "Jl.Kasuari 8",
+                    city = "Jember",
+                    postalCode = "68117"
+                )
+            )
+        }
         if (existingSettings != null && dao.getAllOperators().isNotEmpty()) return@withLock
 
         db.withTransaction {
