@@ -21,6 +21,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: CategoryEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategories(items: List<CategoryEntity>)
+
     @Delete
     suspend fun deleteCategory(category: CategoryEntity)
 
@@ -34,17 +37,26 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPriceLevel(level: PriceLevelEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPriceLevels(items: List<PriceLevelEntity>)
+
     @Delete
     suspend fun deletePriceLevel(level: PriceLevelEntity)
 
     @Query("SELECT * FROM product_prices")
     fun observeProductPrices(): Flow<List<ProductPriceEntity>>
 
+    @Query("SELECT * FROM product_prices")
+    suspend fun getAllProductPrices(): List<ProductPriceEntity>
+
     @Query("SELECT * FROM product_prices WHERE productId = :productId AND priceLevelId = :priceLevelId LIMIT 1")
     suspend fun getCustomProductPrice(productId: Long, priceLevelId: Long): ProductPriceEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProductPrice(price: ProductPriceEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProductPrices(items: List<ProductPriceEntity>)
 
     @Query("DELETE FROM product_prices WHERE productId = :productId AND priceLevelId = :priceLevelId")
     suspend fun deleteCustomProductPrice(productId: Long, priceLevelId: Long)
@@ -65,6 +77,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProduct(product: ProductEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProducts(items: List<ProductEntity>)
+
     @Update
     suspend fun updateProduct(product: ProductEntity)
 
@@ -81,6 +96,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiscountPackage(pkg: DiscountPackageEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDiscountPackages(items: List<DiscountPackageEntity>)
+
     @Delete
     suspend fun deleteDiscountPackage(pkg: DiscountPackageEntity)
 
@@ -88,8 +106,14 @@ interface PosDao {
     @Query("SELECT * FROM stock_movements ORDER BY timestamp DESC")
     fun observeStockMovements(): Flow<List<StockMovementEntity>>
 
+    @Query("SELECT * FROM stock_movements ORDER BY timestamp DESC")
+    suspend fun getAllStockMovements(): List<StockMovementEntity>
+
     @Insert
     suspend fun insertStockMovement(movement: StockMovementEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStockMovements(items: List<StockMovementEntity>)
 
     // Customers
     @Query("SELECT * FROM customers ORDER BY name ASC")
@@ -100,6 +124,9 @@ interface PosDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomer(customer: CustomerEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCustomers(items: List<CustomerEntity>)
 
     @Delete
     suspend fun deleteCustomer(customer: CustomerEntity)
@@ -113,6 +140,9 @@ interface PosDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSupplier(supplier: SupplierEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSuppliers(items: List<SupplierEntity>)
 
     @Delete
     suspend fun deleteSupplier(supplier: SupplierEntity)
@@ -133,6 +163,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOperator(operator: OperatorEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOperators(items: List<OperatorEntity>)
+
     @Delete
     suspend fun deleteOperator(operator: OperatorEntity)
 
@@ -149,6 +182,9 @@ interface PosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCashbox(cashbox: CashboxEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCashboxes(items: List<CashboxEntity>)
+
     @Update
     suspend fun updateCashbox(cashbox: CashboxEntity)
 
@@ -163,6 +199,9 @@ interface PosDao {
 
     @Insert
     suspend fun insertCashFlow(cashFlow: CashFlowEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCashFlows(items: List<CashFlowEntity>)
 
     // Sales & Sale Items
     @Query("SELECT * FROM sales ORDER BY timestamp DESC")
@@ -186,8 +225,14 @@ interface PosDao {
     @Query("SELECT * FROM sale_items ORDER BY id ASC")
     fun observeAllSaleItems(): Flow<List<SaleItemEntity>>
 
+    @Query("SELECT * FROM sale_items ORDER BY id ASC")
+    suspend fun getAllSaleItems(): List<SaleItemEntity>
+
     @Query("SELECT * FROM sale_items WHERE saleId = :saleId")
     suspend fun getSaleItemsBySaleId(saleId: Long): List<SaleItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSales(items: List<SaleEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSaleItems(items: List<SaleItemEntity>)
@@ -205,14 +250,23 @@ interface PosDao {
     @Query("SELECT * FROM purchases WHERE id = :id LIMIT 1")
     suspend fun getPurchaseById(id: Long): PurchaseEntity?
 
+    @Query("SELECT * FROM purchases WHERE invoiceNo = :invoiceNo LIMIT 1")
+    suspend fun getPurchaseByInvoiceNo(invoiceNo: String): PurchaseEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPurchase(purchase: PurchaseEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPurchases(items: List<PurchaseEntity>)
 
     @Update
     suspend fun updatePurchase(purchase: PurchaseEntity)
 
     @Query("SELECT * FROM purchase_items ORDER BY id ASC")
     fun observeAllPurchaseItems(): Flow<List<PurchaseItemEntity>>
+
+    @Query("SELECT * FROM purchase_items ORDER BY id ASC")
+    suspend fun getAllPurchaseItems(): List<PurchaseItemEntity>
 
     @Query("SELECT * FROM purchase_items WHERE purchaseId = :purchaseId")
     suspend fun getPurchaseItemsByPurchaseId(purchaseId: Long): List<PurchaseItemEntity>
@@ -227,8 +281,14 @@ interface PosDao {
     @Query("SELECT * FROM returns ORDER BY timestamp DESC")
     fun observeReturns(): Flow<List<ReturnRecordEntity>>
 
+    @Query("SELECT * FROM returns ORDER BY timestamp DESC")
+    suspend fun getAllReturns(): List<ReturnRecordEntity>
+
     @Insert
     suspend fun insertReturn(record: ReturnRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReturns(items: List<ReturnRecordEntity>)
 
     // Debts & Receivables
     @Query("SELECT * FROM debts_receivables ORDER BY timestamp DESC")
@@ -242,6 +302,9 @@ interface PosDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDebtReceivable(record: DebtReceivableEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDebtsReceivables(items: List<DebtReceivableEntity>)
 
     @Update
     suspend fun updateDebtReceivable(record: DebtReceivableEntity)

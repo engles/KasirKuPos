@@ -240,4 +240,27 @@ class ExampleUnitTest {
     )
     assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.JARINGAN_LOKAL.menuKey))
   }
+
+  @Test
+  fun lanRealtimeAllMenus_defaultsEnabledAndCoversAll18Tables() {
+    val defaultCfg = LanSyncConfig()
+    assertTrue(defaultCfg.autoSyncAllMenusRealtime)
+    assertEquals(18, com.kasirkupos.util.LanHttpServer.VALID_TABLE_NAMES.size)
+    assertTrue(
+      com.kasirkupos.util.LanHttpServer.VALID_TABLE_NAMES.containsAll(
+        listOf(
+          "categories", "price_levels", "product_prices", "products",
+          "discount_packages", "stock_movements", "customers", "suppliers",
+          "operators", "cashboxes", "cash_flows", "sales", "sale_items",
+          "purchases", "purchase_items", "returns", "debts_receivables", "store_settings"
+        )
+      )
+    )
+    val emptySnapshot = com.kasirkupos.util.LanFullStateSnapshot()
+    assertTrue(emptySnapshot.products.isEmpty())
+    assertTrue(emptySnapshot.sales.isEmpty())
+    assertTrue(emptySnapshot.purchases.isEmpty())
+    assertTrue(emptySnapshot.returns.isEmpty())
+    assertEquals(null, emptySnapshot.storeSettings)
+  }
 }

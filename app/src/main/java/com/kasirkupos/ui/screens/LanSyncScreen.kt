@@ -53,6 +53,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
     var lanToken by remember(uiState.config) { mutableStateOf(uiState.config.lanToken) }
     var autoStartServer by remember(uiState.config) { mutableStateOf(uiState.config.autoStartServer) }
     var clientTargetUrl by remember(uiState.config) { mutableStateOf(uiState.config.clientTargetUrl) }
+    var autoSyncAllMenusRealtime by remember(uiState.config) { mutableStateOf(uiState.config.autoSyncAllMenusRealtime) }
     var autoSendSales by remember(uiState.config) { mutableStateOf(uiState.config.autoSendSalesToServer) }
     var autoPullStart by remember(uiState.config) { mutableStateOf(uiState.config.autoPullFromServerOnStart) }
 
@@ -74,6 +75,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
             lanToken = lanToken,
             autoStartServer = autoStartServer,
             clientTargetUrl = clientTargetUrl,
+            autoSyncAllMenusRealtime = autoSyncAllMenusRealtime,
             autoSendSalesToServer = autoSendSales,
             autoPullFromServerOnStart = autoPullStart
         )
@@ -94,9 +96,10 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
 
         // Live Status Banner
         item {
+            val isLiveActive = uiState.isServerRunning || (role == LanDeviceRole.CLIENT && uiState.isRealtimeConnected)
             val statusColor = when {
                 uiState.isError -> MaterialTheme.colorScheme.errorContainer
-                uiState.isServerRunning -> SuccessGreen.copy(alpha = 0.14f)
+                isLiveActive -> SuccessGreen.copy(alpha = 0.14f)
                 uiState.statusMessage.isNotBlank() -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                 else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
             }
@@ -107,7 +110,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (uiState.isServerRunning) SuccessGreen.copy(alpha = 0.45f)
+                    if (isLiveActive) SuccessGreen.copy(alpha = 0.45f)
                     else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -125,7 +128,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
-                            uiState.isServerRunning -> Icon(
+                            isLiveActive -> Icon(
                                 imageVector = Icons.Default.WifiTethering,
                                 contentDescription = null,
                                 tint = SuccessGreen
@@ -145,6 +148,8 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                             Text(
                                 text = when {
                                     uiState.isServerRunning -> "Server LAN Aktif (Port ${uiState.config.serverPort})"
+                                    role == LanDeviceRole.CLIENT && uiState.isRealtimeConnected ->
+                                        "Client Terhubung Real-Time Semua Menu"
                                     role == LanDeviceRole.CLIENT && uiState.pingSummary != null ->
                                         "Terhubung ke Server: ${uiState.pingSummary?.storeName}"
                                     else -> "Mode: ${role.title}"
@@ -157,6 +162,24 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                     text = uiState.statusMessage,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = contentColor.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        if (isLiveActive || uiState.serverRevision > 0L) {
+                            Surface(
+                                color = if (isLiveActive) SuccessGreen.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (uiState.serverRevision > 0L) {
+                                        "Real-Time • Rev #${uiState.serverRevision}"
+                                    } else {
+                                        "Real-Time Aktif"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLiveActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -430,6 +453,41 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                     .fillMaxWidth()
                                     .testTag("lan_server_token_input")
                             )
+
+                            if (uiState.isServerRunning) {
+                                Surface(
+                                    color = SuccessGreen.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = null,
+                                            tint = SuccessGreen,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Siaran Real-Time Semua Menu Aktif (Rev #${uiState.serverRevision.coerceAtLeast(1L)})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SuccessGreen
+                                            )
+                                            Text(
+                                                text = "Perubahan di menu mana pun pada Server atau Client otomatis tersinkron tanpa restart.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -711,8 +769,9 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                             )
 
                             // AutoSync LAN Checklist
+                            val anyLanAutoSync = autoSyncAllMenusRealtime || autoSendSales || autoPullStart
                             Surface(
-                                color = if (autoSendSales || autoPullStart) {
+                                color = if (anyLanAutoSync) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
@@ -724,12 +783,78 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                     modifier = Modifier.padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = "Checklist AutoSync LAN",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Checklist AutoSync LAN",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (autoSyncAllMenusRealtime) {
+                                            Surface(
+                                                color = if (uiState.isRealtimeConnected) {
+                                                    SuccessGreen.copy(alpha = 0.16f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                },
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (uiState.isRealtimeConnected) {
+                                                        "Terhubung Real-Time"
+                                                    } else {
+                                                        "Menunggu Server"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (uiState.isRealtimeConnected) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(role = Role.Checkbox) {
+                                                val next = !autoSyncAllMenusRealtime
+                                                autoSyncAllMenusRealtime = next
+                                                viewModel.saveLanConfig(buildConfig().copy(autoSyncAllMenusRealtime = next))
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = autoSyncAllMenusRealtime,
+                                            onCheckedChange = { next ->
+                                                autoSyncAllMenusRealtime = next
+                                                viewModel.saveLanConfig(buildConfig().copy(autoSyncAllMenusRealtime = next))
+                                            },
+                                            modifier = Modifier.testTag("lan_autosync_realtime_checkbox")
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "AutoSync Real-Time Semua Menu (2 Arah)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Semua menu (Penjualan, Produk, Kategori, Level Harga, Diskon, Stok, Pembelian, Retur, Keuangan/Cashbox, Pelanggan, Supplier, Operator & Pengaturan) tersinkron otomatis real-time tanpa restart.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
                                     Row(
                                         modifier = Modifier
@@ -754,12 +879,12 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Auto kirim transaksi penjualan ke Server",
+                                                text = "Auto kirim transaksi penjualan cepat saat bayar",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Medium
                                             )
                                             Text(
-                                                text = "Setiap penjualan selesai di Client langsung dikirim ke database Server secara real-time.",
+                                                text = "Setiap nota selesai di kasir langsung didorong ke Server LAN sebagai cadangan instan.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -796,7 +921,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                                 fontWeight = FontWeight.Medium
                                             )
                                             Text(
-                                                text = "Saat perangkat Client dibuka, katalog produk, harga, dan stok terbaru langsung ditarik dari Server.",
+                                                text = "Saat perangkat Client dibuka, seluruh data menu terbaru langsung ditarik dari Server.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

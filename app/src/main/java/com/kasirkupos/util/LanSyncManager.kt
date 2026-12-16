@@ -54,6 +54,7 @@ data class LanSyncConfig(
     val lanToken: String = "",
     val autoStartServer: Boolean = false,
     val clientTargetUrl: String = "",
+    val autoSyncAllMenusRealtime: Boolean = true,
     val autoSendSalesToServer: Boolean = false,
     val autoPullFromServerOnStart: Boolean = false,
     val lastSyncAt: Long = 0L,
@@ -73,7 +74,8 @@ data class LanServerPingSummary(
     val serverName: String,
     val tableCount: Int,
     val totalRows: Long,
-    val serverTimestamp: Long
+    val serverTimestamp: Long,
+    val revision: Long = 0L
 )
 
 object LanSyncManager {
@@ -88,6 +90,7 @@ object LanSyncManager {
     private const val KEY_TOKEN = "lan_token"
     private const val KEY_AUTO_START_SERVER = "auto_start_server"
     private const val KEY_CLIENT_URL = "client_target_url"
+    private const val KEY_AUTO_SYNC_REALTIME = "auto_sync_all_menus_realtime"
     private const val KEY_AUTO_SEND_SALES = "auto_send_sales"
     private const val KEY_AUTO_PULL_START = "auto_pull_start"
     private const val KEY_LAST_SYNC_AT = "last_sync_at"
@@ -102,6 +105,14 @@ object LanSyncManager {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(35, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val eventClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(22, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -131,6 +142,7 @@ object LanSyncManager {
             lanToken = token,
             autoStartServer = prefs.getBoolean(KEY_AUTO_START_SERVER, false),
             clientTargetUrl = prefs.getString(KEY_CLIENT_URL, "") ?: "",
+            autoSyncAllMenusRealtime = prefs.getBoolean(KEY_AUTO_SYNC_REALTIME, true),
             autoSendSalesToServer = prefs.getBoolean(KEY_AUTO_SEND_SALES, false),
             autoPullFromServerOnStart = prefs.getBoolean(KEY_AUTO_PULL_START, false),
             lastSyncAt = prefs.getLong(KEY_LAST_SYNC_AT, 0L),
@@ -158,6 +170,7 @@ object LanSyncManager {
             .putString(KEY_TOKEN, saved.lanToken)
             .putBoolean(KEY_AUTO_START_SERVER, saved.autoStartServer)
             .putString(KEY_CLIENT_URL, saved.clientTargetUrl)
+            .putBoolean(KEY_AUTO_SYNC_REALTIME, saved.autoSyncAllMenusRealtime)
             .putBoolean(KEY_AUTO_SEND_SALES, saved.autoSendSalesToServer)
             .putBoolean(KEY_AUTO_PULL_START, saved.autoPullFromServerOnStart)
             .putLong(KEY_LAST_SYNC_AT, saved.lastSyncAt)
@@ -299,8 +312,103 @@ object LanSyncManager {
                     serverName = json.optString("serverName", "Server LAN"),
                     tableCount = json.optInt("tableCount", 0),
                     totalRows = json.optLong("totalRows", 0L),
-                    serverTimestamp = json.optLong("timestamp", System.currentTimeMillis())
+                    serverTimestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                    revision = json.optLong("revision", 0L)
                 )
+            }
+        }
+    }
+
+    suspend fun waitForServerEvents(
+        config: LanSyncConfig,
+        sinceRevision: Long,
+        waitMs: Long = 12_000L
+    ): Result<Pair<Boolean, Long>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = config.lanToken.trim()
+            require(token.isNotBlank()) { "Token Keamanan LAN wajib diisi" }
+            val baseUrl = normalizeAndValidateLanUrl(config.clientTargetUrl).getOrThrow().toString().trimEnd('/')
+
+            val req = Request.Builder()
+                .url("$baseUrl/api/lan/events?since=$sinceRevision&waitMs=$waitMs")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            eventClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        ?.ifBlank { null } ?: "HTTP ${resp.code}"
+                    throw IllegalStateException(errMsg)
+                }
+                val json = JSONObject(raw)
+                json.optBoolean("changed", false) to json.optLong("revision", sinceRevision)
+            }
+        }
+    }
+
+    suspend fun fetchFullLanState(
+        config: LanSyncConfig
+    ): Result<Pair<Long, LanFullStateSnapshot>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = config.lanToken.trim()
+            require(token.isNotBlank()) { "Token Keamanan LAN wajib diisi" }
+            val baseUrl = normalizeAndValidateLanUrl(config.clientTargetUrl).getOrThrow().toString().trimEnd('/')
+
+            val req = Request.Builder()
+                .url("$baseUrl/api/lan/state")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        ?.ifBlank { null } ?: "HTTP ${resp.code}"
+                    throw IllegalStateException("Gagal memuat data dari Server ($errMsg)")
+                }
+                val json = JSONObject(raw)
+                val rev = json.optLong("revision", 1L)
+                val stateObj = json.getJSONObject("state")
+                rev to LanSyncSnapshotCodec.decodeFullState(stateObj)
+            }
+        }
+    }
+
+    suspend fun pushTablesSyncToServer(
+        config: LanSyncConfig,
+        changedTables: Set<String>,
+        snapshot: LanFullStateSnapshot
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = config.lanToken.trim()
+            require(token.isNotBlank()) { "Token Keamanan LAN wajib diisi" }
+            val baseUrl = normalizeAndValidateLanUrl(config.clientTargetUrl).getOrThrow().toString().trimEnd('/')
+
+            val tablesArr = JSONArray().apply {
+                changedTables.forEach { put(it) }
+            }
+            val payload = JSONObject()
+                .put("tables", tablesArr)
+                .put("state", LanSyncSnapshotCodec.encodeFullState(snapshot, changedTables))
+                .toString()
+
+            val req = Request.Builder()
+                .url("$baseUrl/api/lan/sync-tables")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        ?.ifBlank { null } ?: "HTTP ${resp.code}"
+                    throw IllegalStateException("Gagal sync ke Server ($errMsg)")
+                }
+                JSONObject(raw).optLong("revision", 0L)
             }
         }
     }

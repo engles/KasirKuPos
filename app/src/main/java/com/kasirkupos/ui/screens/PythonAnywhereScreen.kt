@@ -436,12 +436,12 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                         .padding(end = 6.dp)
                                 ) {
                                     Text(
-                                        text = "Auto Upload saat ada perubahan data",
+                                        text = "Auto Upload real-time semua menu",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium
                                     )
                                     Text(
-                                        text = "Otomatis mengunggah database ke PythonAnywhere setelah transaksi atau edit data tanpa klik Upload DB.",
+                                        text = "Otomatis mengunggah database ke PythonAnywhere saat ada perubahan di menu mana pun (produk, stok, penjualan, pembelian, retur, keuangan, kontak, operator, & pengaturan).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

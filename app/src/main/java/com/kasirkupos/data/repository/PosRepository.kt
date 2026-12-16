@@ -2,6 +2,7 @@ package com.kasirkupos.data.repository
 
 import androidx.room.withTransaction
 import com.kasirkupos.data.local.*
+import com.kasirkupos.util.LanFullStateSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -938,5 +939,202 @@ class PosRepository(private val db: AppDatabase) {
     suspend fun getAllSalesWithItems(): List<Pair<SaleEntity, List<SaleItemEntity>>> {
         val allSales = dao.getAllSales()
         return allSales.map { s -> s to dao.getSaleItemsBySaleId(s.id) }
+    }
+
+    suspend fun exportFullLanState(): LanFullStateSnapshot = db.withTransaction {
+        LanFullStateSnapshot(
+            categories = dao.getAllCategories(),
+            priceLevels = dao.getAllPriceLevels(),
+            productPrices = dao.getAllProductPrices(),
+            products = dao.getAllProducts(),
+            discountPackages = dao.getAllDiscountPackages(),
+            stockMovements = dao.getAllStockMovements(),
+            customers = dao.getAllCustomers(),
+            suppliers = dao.getAllSuppliers(),
+            operators = dao.getAllOperators(),
+            cashboxes = dao.getAllCashboxes(),
+            cashFlows = dao.getAllCashFlows(),
+            sales = dao.getAllSales(),
+            saleItems = dao.getAllSaleItems(),
+            purchases = dao.getAllPurchases(),
+            purchaseItems = dao.getAllPurchaseItems(),
+            returns = dao.getAllReturns(),
+            debtsReceivables = dao.getAllDebtsReceivables(),
+            storeSettings = dao.getStoreSettings()
+        )
+    }
+
+    suspend fun applyFullLanStateFromServer(snapshot: LanFullStateSnapshot) = db.withTransaction {
+        dao.clearSaleItems()
+        dao.clearSales()
+        dao.clearPurchaseItems()
+        dao.clearPurchases()
+        dao.clearReturns()
+        dao.clearCashFlows()
+        dao.clearDebtsReceivables()
+        dao.clearStockMovements()
+        dao.clearProductPrices()
+        dao.clearProducts()
+        dao.clearCategories()
+        dao.clearDiscountPackages()
+        dao.clearPriceLevels()
+        dao.clearCustomers()
+        dao.clearSuppliers()
+        dao.clearCashboxes()
+        dao.clearOperators()
+
+        if (snapshot.categories.isNotEmpty()) dao.insertCategories(snapshot.categories)
+        if (snapshot.priceLevels.isNotEmpty()) dao.insertPriceLevels(snapshot.priceLevels)
+        if (snapshot.productPrices.isNotEmpty()) dao.insertProductPrices(snapshot.productPrices)
+        if (snapshot.products.isNotEmpty()) dao.insertProducts(snapshot.products)
+        if (snapshot.discountPackages.isNotEmpty()) dao.insertDiscountPackages(snapshot.discountPackages)
+        if (snapshot.stockMovements.isNotEmpty()) dao.insertStockMovements(snapshot.stockMovements)
+        if (snapshot.customers.isNotEmpty()) dao.insertCustomers(snapshot.customers)
+        if (snapshot.suppliers.isNotEmpty()) dao.insertSuppliers(snapshot.suppliers)
+        if (snapshot.operators.isNotEmpty()) dao.insertOperators(snapshot.operators)
+        if (snapshot.cashboxes.isNotEmpty()) dao.insertCashboxes(snapshot.cashboxes)
+        if (snapshot.cashFlows.isNotEmpty()) dao.insertCashFlows(snapshot.cashFlows)
+        if (snapshot.sales.isNotEmpty()) dao.insertSales(snapshot.sales)
+        if (snapshot.saleItems.isNotEmpty()) dao.insertSaleItems(snapshot.saleItems)
+        if (snapshot.purchases.isNotEmpty()) dao.insertPurchases(snapshot.purchases)
+        if (snapshot.purchaseItems.isNotEmpty()) dao.insertPurchaseItems(snapshot.purchaseItems)
+        if (snapshot.returns.isNotEmpty()) dao.insertReturns(snapshot.returns)
+        if (snapshot.debtsReceivables.isNotEmpty()) dao.insertDebtsReceivables(snapshot.debtsReceivables)
+
+        snapshot.storeSettings?.let { incoming ->
+            val local = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val validOperatorId = if (snapshot.operators.any { it.id == local.currentOperatorId && it.isActive }) {
+                local.currentOperatorId
+            } else {
+                0L
+            }
+            dao.insertStoreSettings(
+                incoming.copy(
+                    id = 1,
+                    currentOperatorId = validOperatorId,
+                    storeLogoPath = local.storeLogoPath,
+                    receiptLogoPath = local.receiptLogoPath,
+                    signaturePath = local.signaturePath,
+                    printerName = local.printerName,
+                    printerAddress = local.printerAddress,
+                    paperWidthMm = local.paperWidthMm,
+                    autoPrintReceipt = local.autoPrintReceipt,
+                    themeMode = local.themeMode,
+                    posLayoutMode = local.posLayoutMode,
+                    compactMode = local.compactMode
+                )
+            )
+        }
+    }
+
+    suspend fun applyPartialLanSyncFromClient(
+        changedTables: Set<String>,
+        snapshot: LanFullStateSnapshot
+    ) = db.withTransaction {
+        if ("categories" in changedTables) {
+            dao.clearCategories()
+            if (snapshot.categories.isNotEmpty()) dao.insertCategories(snapshot.categories)
+        }
+        if ("price_levels" in changedTables) {
+            dao.clearPriceLevels()
+            if (snapshot.priceLevels.isNotEmpty()) dao.insertPriceLevels(snapshot.priceLevels)
+        }
+        if ("product_prices" in changedTables) {
+            dao.clearProductPrices()
+            if (snapshot.productPrices.isNotEmpty()) dao.insertProductPrices(snapshot.productPrices)
+        }
+        if ("products" in changedTables) {
+            dao.clearProducts()
+            if (snapshot.products.isNotEmpty()) dao.insertProducts(snapshot.products)
+        }
+        if ("discount_packages" in changedTables) {
+            dao.clearDiscountPackages()
+            if (snapshot.discountPackages.isNotEmpty()) dao.insertDiscountPackages(snapshot.discountPackages)
+        }
+        if ("customers" in changedTables) {
+            dao.clearCustomers()
+            if (snapshot.customers.isNotEmpty()) dao.insertCustomers(snapshot.customers)
+        }
+        if ("suppliers" in changedTables) {
+            dao.clearSuppliers()
+            if (snapshot.suppliers.isNotEmpty()) dao.insertSuppliers(snapshot.suppliers)
+        }
+        if ("operators" in changedTables) {
+            dao.clearOperators()
+            if (snapshot.operators.isNotEmpty()) dao.insertOperators(snapshot.operators)
+        }
+        if ("cashboxes" in changedTables) {
+            dao.clearCashboxes()
+            if (snapshot.cashboxes.isNotEmpty()) dao.insertCashboxes(snapshot.cashboxes)
+        }
+        if ("debts_receivables" in changedTables) {
+            dao.clearDebtsReceivables()
+            if (snapshot.debtsReceivables.isNotEmpty()) dao.insertDebtsReceivables(snapshot.debtsReceivables)
+        }
+        if ("stock_movements" in changedTables) {
+            val existingKeys = dao.getAllStockMovements().map { "${it.timestamp}|${it.productId}|${it.type}|${it.qtyChange}" }.toHashSet()
+            val toInsert = snapshot.stockMovements.filter {
+                "${it.timestamp}|${it.productId}|${it.type}|${it.qtyChange}" !in existingKeys
+            }.map { it.copy(id = 0L) }
+            if (toInsert.isNotEmpty()) dao.insertStockMovements(toInsert)
+        }
+        if ("cash_flows" in changedTables) {
+            val existingKeys = dao.getAllCashFlows().map { "${it.timestamp}|${it.cashboxId}|${it.type}|${it.amount}|${it.referenceNo}" }.toHashSet()
+            val toInsert = snapshot.cashFlows.filter {
+                "${it.timestamp}|${it.cashboxId}|${it.type}|${it.amount}|${it.referenceNo}" !in existingKeys
+            }.map { it.copy(id = 0L) }
+            if (toInsert.isNotEmpty()) dao.insertCashFlows(toInsert)
+        }
+        if ("sales" in changedTables || "sale_items" in changedTables) {
+            val itemsBySaleId = snapshot.saleItems.groupBy { it.saleId }
+            for (sale in snapshot.sales) {
+                val existing = dao.getSaleByInvoiceNo(sale.invoiceNo)
+                if (existing == null) {
+                    val newSaleId = dao.insertSale(sale.copy(id = 0L))
+                    val items = itemsBySaleId[sale.id].orEmpty().map { it.copy(id = 0L, saleId = newSaleId) }
+                    if (items.isNotEmpty()) dao.insertSaleItems(items)
+                } else if (existing.status != sale.status) {
+                    dao.updateSale(existing.copy(status = sale.status))
+                }
+            }
+        }
+        if ("purchases" in changedTables || "purchase_items" in changedTables) {
+            val itemsByPurchaseId = snapshot.purchaseItems.groupBy { it.purchaseId }
+            for (purchase in snapshot.purchases) {
+                val existing = dao.getPurchaseByInvoiceNo(purchase.invoiceNo)
+                if (existing == null) {
+                    val newPid = dao.insertPurchase(purchase.copy(id = 0L))
+                    val items = itemsByPurchaseId[purchase.id].orEmpty().map { it.copy(id = 0L, purchaseId = newPid) }
+                    if (items.isNotEmpty()) dao.insertPurchaseItems(items)
+                } else if (existing.status != purchase.status) {
+                    dao.updatePurchase(existing.copy(status = purchase.status))
+                }
+            }
+        }
+        if ("returns" in changedTables) {
+            val existingNos = dao.getAllReturns().map { it.returnNo }.toHashSet()
+            val toInsert = snapshot.returns.filter { it.returnNo !in existingNos }.map { it.copy(id = 0L) }
+            if (toInsert.isNotEmpty()) dao.insertReturns(toInsert)
+        }
+        if ("store_settings" in changedTables && snapshot.storeSettings != null) {
+            val local = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val incoming = snapshot.storeSettings
+            dao.insertStoreSettings(
+                incoming.copy(
+                    id = 1,
+                    currentOperatorId = local.currentOperatorId,
+                    storeLogoPath = local.storeLogoPath,
+                    receiptLogoPath = local.receiptLogoPath,
+                    signaturePath = local.signaturePath,
+                    printerName = local.printerName,
+                    printerAddress = local.printerAddress,
+                    paperWidthMm = local.paperWidthMm,
+                    autoPrintReceipt = local.autoPrintReceipt,
+                    themeMode = local.themeMode,
+                    posLayoutMode = local.posLayoutMode,
+                    compactMode = local.compactMode
+                )
+            )
+        }
     }
 }

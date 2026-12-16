@@ -26,8 +26,10 @@ import com.kasirkupos.util.StagedSqliteRestoreInfo
 import androidx.room.InvalidationTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +74,8 @@ data class LocalBackupUiState(
 data class LanSyncUiState(
     val config: LanSyncConfig = LanSyncConfig(),
     val isServerRunning: Boolean = false,
+    val isRealtimeConnected: Boolean = false,
+    val serverRevision: Long = 0L,
     val localIps: List<String> = emptyList(),
     val serverLogs: List<String> = emptyList(),
     val discoveredServers: List<DiscoveredLanServer> = emptyList(),
@@ -151,14 +155,23 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
 
     private var lanServer: LanHttpServer? = null
+    private var lanRealtimeJob: Job? = null
 
     private val _restartAppRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val restartAppRequired: SharedFlow<Unit> = _restartAppRequired.asSharedFlow()
 
     private val syncMutex = Mutex()
     private val autoUploadSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val lanChangeSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val pendingLanTablesLock = Any()
+    private val pendingLanTables = LinkedHashSet<String>()
+
+    @Volatile
+    private var lastKnownServerRevision: Long = 0L
     @Volatile
     private var suppressAutoUpload: Boolean = true
+    @Volatile
+    private var suppressObserverUntilMs: Long = 0L
 
     private val dbInvalidationObserver = object : InvalidationTracker.Observer(
         "categories", "price_levels", "product_prices", "products",
@@ -167,7 +180,12 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         "purchases", "purchase_items", "returns", "debts_receivables", "store_settings"
     ) {
         override fun onInvalidated(tables: Set<String>) {
-            if (!suppressAutoUpload && _isInitialized.value) {
+            val now = System.currentTimeMillis()
+            if (!suppressAutoUpload && now >= suppressObserverUntilMs && _isInitialized.value) {
+                synchronized(pendingLanTablesLock) {
+                    pendingLanTables.addAll(tables)
+                }
+                lanChangeSignals.tryEmit(Unit)
                 autoUploadSignals.tryEmit(Unit)
             }
         }
@@ -212,20 +230,31 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             db.invalidationTracker.addObserver(dbInvalidationObserver)
             delay(400L)
             suppressAutoUpload = false
+            restartLanRealtimeSyncLoopIfNeeded()
         }
 
         @OptIn(FlowPreview::class)
         viewModelScope.launch {
             autoUploadSignals
-                .debounce(2500L)
+                .debounce(1200L)
                 .collect {
                     performAutoUploadIfEnabled()
+                }
+        }
+
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            lanChangeSignals
+                .debounce(350L)
+                .collect {
+                    handleLocalChangeForLanRealtime()
                 }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        lanRealtimeJob?.cancel()
         runCatching { db.invalidationTracker.removeObserver(dbInvalidationObserver) }
         runCatching { lanServer?.stop() }
     }
@@ -379,6 +408,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
             val lanCfg = _lanSyncState.value.config
             if (lanCfg.role == LanDeviceRole.CLIENT &&
+                !lanCfg.autoSyncAllMenusRealtime &&
                 lanCfg.autoSendSalesToServer &&
                 LanSyncManager.hasValidClientCredentials(lanCfg)
             ) {
@@ -985,7 +1015,25 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         return lanServer ?: LanHttpServer(
             context = getApplication(),
             getStoreName = { storeSettings.value.storeName },
-            onImportSales = { incoming -> repo.importSyncedSalesFromLan(incoming) },
+            onExportState = { repo.exportFullLanState() },
+            onApplyPartialSync = { changedTables, snapshot ->
+                suppressAutoUpload = true
+                try {
+                    repo.applyPartialLanSyncFromClient(changedTables, snapshot)
+                } finally {
+                    suppressObserverUntilMs = System.currentTimeMillis() + 700L
+                    suppressAutoUpload = false
+                }
+            },
+            onImportSales = { incoming ->
+                suppressAutoUpload = true
+                try {
+                    repo.importSyncedSalesFromLan(incoming)
+                } finally {
+                    suppressObserverUntilMs = System.currentTimeMillis() + 700L
+                    suppressAutoUpload = false
+                }
+            },
             onDatabaseReplacedByClient = {
                 suppressAutoUpload = true
                 if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
@@ -1019,6 +1067,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     config = saved,
                     isServerRunning = true,
+                    serverRevision = server.currentRevision,
                     localIps = ips,
                     statusMessage = msg,
                     isError = false
@@ -1054,6 +1103,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                 isError = false
             )
         }
+        restartLanRealtimeSyncLoopIfNeeded()
         emitMessage("Pengaturan LAN disimpan")
     }
 
@@ -1123,21 +1173,29 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             LanSyncManager.pingServer(saved)
                 .onSuccess { ping ->
-                    val msg = "Terhubung ke Server '${ping.storeName}' (${ping.tableCount} tabel, ${ping.totalRows} baris)"
+                    val msg = "Terhubung ke Server '${ping.storeName}' (${ping.tableCount} tabel, ${ping.totalRows} baris, Rev #${ping.revision})"
                     _lanSyncState.update {
                         it.copy(
                             isBusy = false,
                             isError = false,
                             pingSummary = ping,
+                            serverRevision = ping.revision,
                             statusMessage = msg
                         )
                     }
+                    restartLanRealtimeSyncLoopIfNeeded()
                     emitMessage(msg)
                 }
                 .onFailure { err ->
                     val msg = err.message ?: "Gagal terhubung ke Server LAN"
                     _lanSyncState.update {
-                        it.copy(isBusy = false, isError = true, pingSummary = null, statusMessage = msg)
+                        it.copy(
+                            isBusy = false,
+                            isError = true,
+                            pingSummary = null,
+                            isRealtimeConnected = false,
+                            statusMessage = msg
+                        )
                     }
                     emitMessage(msg)
                 }
@@ -1270,6 +1328,143 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         true
+    }
+
+    private fun restartLanRealtimeSyncLoopIfNeeded() {
+        lanRealtimeJob?.cancel()
+        lanRealtimeJob = null
+        val cfg = _lanSyncState.value.config
+        if (cfg.role != LanDeviceRole.CLIENT ||
+            !cfg.autoSyncAllMenusRealtime ||
+            !LanSyncManager.hasValidClientCredentials(cfg)
+        ) {
+            _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+            return
+        }
+
+        lanRealtimeJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val activeCfg = _lanSyncState.value.config
+                if (activeCfg.role != LanDeviceRole.CLIENT ||
+                    !activeCfg.autoSyncAllMenusRealtime ||
+                    !LanSyncManager.hasValidClientCredentials(activeCfg)
+                ) {
+                    _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+                    break
+                }
+
+                if (lastKnownServerRevision <= 0L) {
+                    val pullOk = pullLatestStateFromServerRealtime(activeCfg)
+                    if (!pullOk) {
+                        delay(2500L)
+                        continue
+                    }
+                }
+
+                val eventRes = LanSyncManager.waitForServerEvents(
+                    config = activeCfg,
+                    sinceRevision = lastKnownServerRevision,
+                    waitMs = 12_000L
+                )
+                eventRes.onSuccess { (changed, rev) ->
+                    _lanSyncState.update {
+                        it.copy(isRealtimeConnected = true, serverRevision = rev, isError = false)
+                    }
+                    if (changed && rev != lastKnownServerRevision) {
+                        pullLatestStateFromServerRealtime(activeCfg)
+                    }
+                }.onFailure {
+                    _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+                    delay(2500L)
+                }
+            }
+        }
+    }
+
+    private suspend fun pullLatestStateFromServerRealtime(cfg: LanSyncConfig): Boolean {
+        return syncMutex.withLock {
+            val res = LanSyncManager.fetchFullLanState(cfg)
+            if (res.isFailure) {
+                _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+                return@withLock false
+            }
+            val (rev, snapshot) = res.getOrThrow()
+            suppressAutoUpload = true
+            try {
+                repo.applyFullLanStateFromServer(snapshot)
+            } finally {
+                suppressObserverUntilMs = System.currentTimeMillis() + 700L
+                suppressAutoUpload = false
+            }
+            lastKnownServerRevision = rev
+            val note = "Sync real-time semua menu (Rev #$rev)"
+            val updatedCfg = LanSyncManager.saveConfig(
+                getApplication(),
+                cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+            )
+            _lanSyncState.update {
+                it.copy(
+                    config = updatedCfg,
+                    isRealtimeConnected = true,
+                    serverRevision = rev,
+                    statusMessage = note,
+                    isError = false
+                )
+            }
+            true
+        }
+    }
+
+    private suspend fun handleLocalChangeForLanRealtime() {
+        val tablesToPush = synchronized(pendingLanTablesLock) {
+            if (pendingLanTables.isEmpty()) emptySet()
+            else pendingLanTables.toSet().also { pendingLanTables.clear() }
+        }
+        if (tablesToPush.isEmpty()) return
+
+        val cfg = _lanSyncState.value.config
+        if (cfg.role == LanDeviceRole.SERVER && lanServer?.isRunning == true) {
+            val newRev = lanServer?.notifyLocalDataChanged() ?: 0L
+            appendServerLog("Perubahan lokal (${tablesToPush.joinToString()}) -> siaran Rev #$newRev")
+            _lanSyncState.update { it.copy(serverRevision = newRev) }
+            return
+        }
+
+        if (cfg.role == LanDeviceRole.CLIENT &&
+            cfg.autoSyncAllMenusRealtime &&
+            LanSyncManager.hasValidClientCredentials(cfg)
+        ) {
+            syncMutex.withLock {
+                val snapshot = repo.exportFullLanState()
+                LanSyncManager.pushTablesSyncToServer(cfg, tablesToPush, snapshot)
+                    .onSuccess { newRev ->
+                        if (newRev > 0L) lastKnownServerRevision = newRev
+                        val note = "AutoSync ${tablesToPush.size} tabel ke Server (Rev #$newRev)"
+                        val updatedCfg = LanSyncManager.saveConfig(
+                            getApplication(),
+                            cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+                        )
+                        _lanSyncState.update {
+                            it.copy(
+                                config = updatedCfg,
+                                isRealtimeConnected = true,
+                                serverRevision = newRev,
+                                statusMessage = note,
+                                isError = false
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _lanSyncState.update {
+                            it.copy(
+                                isRealtimeConnected = false,
+                                statusMessage = "AutoSync real-time tertunda: ${err.message ?: "Server offline"}",
+                                isError = true
+                            )
+                        }
+                    }
+            }
+        }
     }
 
     companion object {

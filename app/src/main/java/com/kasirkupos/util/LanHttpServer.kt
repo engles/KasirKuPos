@@ -11,8 +11,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -27,6 +31,8 @@ import java.security.MessageDigest
 class LanHttpServer(
     private val context: Context,
     private val getStoreName: () -> String,
+    private val onExportState: suspend () -> LanFullStateSnapshot,
+    private val onApplyPartialSync: suspend (Set<String>, LanFullStateSnapshot) -> Unit,
     private val onImportSales: suspend (List<Pair<SaleEntity, List<SaleItemEntity>>>) -> LanSalesImportResult,
     private val onDatabaseReplacedByClient: () -> Unit,
     private val onActivityLog: (String) -> Unit
@@ -37,6 +43,7 @@ class LanHttpServer(
     private var activeToken: String = ""
     private var activeServerName: String = "KasirKu-Server"
     private var activePort: Int = LanSyncManager.DEFAULT_PORT
+    private val revisionFlow = MutableStateFlow(1L)
 
     private var nsdManager: NsdManager? = null
     private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
@@ -44,6 +51,13 @@ class LanHttpServer(
     @Volatile
     var isRunning: Boolean = false
         private set
+
+    val currentRevision: Long
+        get() = revisionFlow.value
+
+    fun notifyLocalDataChanged(): Long {
+        return revisionFlow.updateAndGet { it + 1L }
+    }
 
     fun start(port: Int, token: String, serverName: String): Result<Int> {
         stop()
@@ -112,7 +126,9 @@ class LanHttpServer(
                 return
             }
             val method = requestParts[0].uppercase()
-            val path = requestParts[1].substringBefore('?')
+            val fullTarget = requestParts[1]
+            val path = fullTarget.substringBefore('?')
+            val queryString = fullTarget.substringAfter('?', "")
 
             val headers = HashMap<String, String>()
             for (i in 1 until lines.size) {
@@ -133,6 +149,9 @@ class LanHttpServer(
 
             when {
                 method == "GET" && path == "/api/lan/ping" -> handlePing(output, remoteIp)
+                method == "GET" && path == "/api/lan/events" -> handleEvents(queryString, output)
+                method == "GET" && path == "/api/lan/state" -> handleExportState(output)
+                method == "POST" && path == "/api/lan/sync-tables" -> handleSyncTables(input, headers, output, remoteIp)
                 method == "GET" && path == "/api/lan/db" -> handleDownloadDb(output, remoteIp)
                 method == "POST" && path == "/api/lan/db" -> handleUploadDb(input, headers, output, remoteIp)
                 method == "POST" && path == "/api/lan/sales" -> handleImportSales(input, headers, output, remoteIp)
@@ -174,10 +193,88 @@ class LanHttpServer(
             put("serverName", activeServerName)
             put("tableCount", tables.size)
             put("totalRows", tables.sumOf { it.rowCount })
+            put("revision", revisionFlow.value)
             put("timestamp", System.currentTimeMillis())
         }
         onActivityLog("Tes koneksi berhasil dari $remoteIp")
         writeJsonResponse(output, 200, "OK", payload)
+    }
+
+    private suspend fun handleEvents(queryString: String, output: OutputStream) {
+        val params = parseQueryParams(queryString)
+        val since = params["since"]?.toLongOrNull() ?: -1L
+        val waitMs = (params["waitMs"]?.toLongOrNull() ?: 12_000L).coerceIn(0L, 15_000L)
+
+        if (since >= 0L && revisionFlow.value == since && waitMs > 0L) {
+            withTimeoutOrNull(waitMs) {
+                revisionFlow.first { it != since }
+            }
+        }
+        val latest = revisionFlow.value
+        val changed = latest != since
+        writeJsonResponse(
+            output,
+            200,
+            "OK",
+            JSONObject()
+                .put("ok", true)
+                .put("changed", changed)
+                .put("revision", latest)
+        )
+    }
+
+    private suspend fun handleExportState(output: OutputStream) {
+        val rev = revisionFlow.value
+        val snapshot = onExportState()
+        val payload = JSONObject()
+            .put("ok", true)
+            .put("revision", rev)
+            .put("state", LanSyncSnapshotCodec.encodeFullState(snapshot))
+        writeJsonResponse(output, 200, "OK", payload)
+    }
+
+    private suspend fun handleSyncTables(
+        input: BufferedInputStream,
+        headers: Map<String, String>,
+        output: OutputStream,
+        remoteIp: String
+    ) {
+        val bytes = readRequestBodyBytes(input, headers, maxBytes = 24 * 1024 * 1024)
+        if (bytes == null) {
+            writeJsonResponse(output, 400, "Bad Request", JSONObject().put("ok", false).put("error", "Payload sinkronisasi tidak valid"))
+            return
+        }
+        val root = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+        val tablesArr = root?.optJSONArray("tables")
+        val stateObj = root?.optJSONObject("state")
+        if (root == null || tablesArr == null || stateObj == null) {
+            writeJsonResponse(output, 400, "Bad Request", JSONObject().put("ok", false).put("error", "Format JSON sinkronisasi tidak lengkap"))
+            return
+        }
+
+        val tables = HashSet<String>()
+        for (i in 0 until tablesArr.length()) {
+            val t = tablesArr.optString(i).trim()
+            if (t in VALID_TABLE_NAMES) tables.add(t)
+        }
+        if (tables.isEmpty()) {
+            writeJsonResponse(output, 200, "OK", JSONObject().put("ok", true).put("revision", revisionFlow.value))
+            return
+        }
+
+        val snapshot = LanSyncSnapshotCodec.decodeFullState(stateObj)
+        onApplyPartialSync(tables, snapshot)
+        val newRev = notifyLocalDataChanged()
+        onActivityLog("Sync real-time $remoteIp: ${tables.joinToString(", ")}")
+        writeJsonResponse(output, 200, "OK", JSONObject().put("ok", true).put("revision", newRev))
+    }
+
+    private fun parseQueryParams(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        return query.split('&').mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null else pair.substring(0, idx) to pair.substring(idx + 1)
+        }.toMap()
     }
 
     private fun handleDownloadDb(output: OutputStream, remoteIp: String) {
@@ -282,6 +379,7 @@ class LanHttpServer(
             return
         }
         val res = onImportSales(parsed)
+        val newRev = if (res.importedCount > 0) notifyLocalDataChanged() else revisionFlow.value
         onActivityLog("Client $remoteIp sync penjualan: +${res.importedCount} baru, ${res.alreadySyncedCount} sudah ada")
         writeJsonResponse(
             output,
@@ -291,6 +389,16 @@ class LanHttpServer(
                 .put("ok", true)
                 .put("importedCount", res.importedCount)
                 .put("alreadySyncedCount", res.alreadySyncedCount)
+                .put("revision", newRev)
+        )
+    }
+
+    companion object {
+        val VALID_TABLE_NAMES = setOf(
+            "categories", "price_levels", "product_prices", "products",
+            "discount_packages", "stock_movements", "customers", "suppliers",
+            "operators", "cashboxes", "cash_flows", "sales", "sale_items",
+            "purchases", "purchase_items", "returns", "debts_receivables", "store_settings"
         )
     }
 
