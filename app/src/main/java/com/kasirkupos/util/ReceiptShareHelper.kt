@@ -83,18 +83,6 @@ object ReceiptShareHelper {
         }
     }
 
-    fun sendToSms(context: Context, phone: String, message: String) {
-        try {
-            val cleanPhone = phone.filter { it.isDigit() || it == '+' }
-            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$cleanPhone")).apply {
-                putExtra("sms_body", message)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Aplikasi SMS tidak ditemukan", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     fun shareReportFile(context: Context, fileName: String, mimeType: String, content: String) {
         try {
             val file = File(context.cacheDir, fileName)

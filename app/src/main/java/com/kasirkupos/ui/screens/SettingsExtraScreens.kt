@@ -442,7 +442,7 @@ fun AboutScreen(viewModel: PosViewModel) {
                 Text("• Transaksi Produk: Penjualan, Retur Penjualan, Pembelian, Retur Pembelian")
                 Text("• Keuangan: Cashbox, Arus Uang, Hutang/Piutang, Pemindahan Saldo")
                 Text("• Hardware: CameraX + ML Kit Barcode Scanner & Printer Thermal Bluetooth ESC/POS")
-                Text("• Fitur Tambahan: Nomor Antrian Harian, Kirim Nota WhatsApp & SMS, Upload Laporan CSV")
+                Text("• Fitur Tambahan: Nomor Antrian Harian, Kirim Nota WhatsApp, PDF & Gambar, Upload Laporan CSV")
                 HorizontalDivider()
                 Text("Toko Aktif: ${settings.storeName}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }

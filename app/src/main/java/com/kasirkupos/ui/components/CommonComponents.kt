@@ -444,15 +444,15 @@ fun ReceiptPreviewDialog(
                             Text("WhatsApp")
                         }
                         FilledTonalButton(
-                            onClick = { ReceiptShareHelper.sendToSms(context, targetPhone, receiptText) },
+                            onClick = { ReceiptPdfHelper.shareReceiptImage(context, settings, sale, preview.items) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("send_sms_btn")
+                                .testTag("share_image_btn")
                         ) {
-                            Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Kirim SMS")
+                            Text("Bagikan Gambar")
                         }
                     }
                 }

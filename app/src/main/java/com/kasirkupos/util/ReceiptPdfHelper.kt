@@ -43,13 +43,17 @@ object ReceiptPdfHelper {
         items: List<SaleItemEntity>
     ): File = generateReceiptPdf(context, settings, sale, items, targetMediaSize = null).file
 
-    private fun generateReceiptPdf(
-        context: Context,
+    private class ReceiptRenderPlan(
+        val basePageWidth: Int,
+        val measuredHeight: Int,
+        val drawContent: (Canvas?) -> Float
+    )
+
+    private fun buildReceiptRenderPlan(
         settings: StoreSettingsEntity,
         sale: SaleEntity,
-        items: List<SaleItemEntity>,
-        targetMediaSize: PrintAttributes.MediaSize?
-    ): GeneratedPdfResult {
+        items: List<SaleItemEntity>
+    ): ReceiptRenderPlan {
         val is80mm = settings.paperWidthMm >= 80
         // 1 inch = 25.4 mm = 72 pt -> 58mm ≈ 164 pt, 80mm ≈ 227 pt
         val basePageWidth = if (is80mm) 227 else 164
@@ -108,7 +112,7 @@ object ReceiptPdfHelper {
             pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
         }
 
-        fun renderReceipt(canvas: Canvas?): Float {
+        val drawContent: (Canvas?) -> Float = { canvas ->
             var y = margin + (if (is80mm) 4f else 3f)
             val leftX = margin
             val rightX = basePageWidth - margin
@@ -242,11 +246,27 @@ object ReceiptPdfHelper {
             }
             drawCenteredWrapped(formatReceiptFooterTimestamp(sale.timestamp), centerSmallPaint, stepMultiplier = 0.9f)
 
-            return y + margin
+            y + margin
         }
 
-        // Pass 1: Measure exact height so nothing is clipped at the bottom
-        val measuredHeight = ceil(renderReceipt(canvas = null)).toInt().coerceAtLeast(if (is80mm) 240 else 190)
+        val measuredHeight = ceil(drawContent(null)).toInt().coerceAtLeast(if (is80mm) 240 else 190)
+        return ReceiptRenderPlan(
+            basePageWidth = basePageWidth,
+            measuredHeight = measuredHeight,
+            drawContent = drawContent
+        )
+    }
+
+    private fun generateReceiptPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        sale: SaleEntity,
+        items: List<SaleItemEntity>,
+        targetMediaSize: PrintAttributes.MediaSize?
+    ): GeneratedPdfResult {
+        val plan = buildReceiptRenderPlan(settings, sale, items)
+        val basePageWidth = plan.basePageWidth
+        val measuredHeight = plan.measuredHeight
 
         // Adapt page dimensions to active print media size so left & right margins stay symmetrical
         val mediaWidthPt = targetMediaSize?.let { (it.widthMils * 72f / 1000f).toInt() } ?: basePageWidth
@@ -270,23 +290,59 @@ object ReceiptPdfHelper {
             translateX = (finalPageWidth - basePageWidth) / 2f
         }
 
-        // Pass 2: Draw on PDF page centered horizontally
         val pdf = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(finalPageWidth, finalPageHeight, 1).create()
         val page = pdf.startPage(pageInfo)
         page.canvas.save()
         page.canvas.translate(translateX, 0f)
         page.canvas.scale(drawScale, drawScale)
-        renderReceipt(canvas = page.canvas)
+        plan.drawContent(page.canvas)
         page.canvas.restore()
         pdf.finishPage(page)
 
-        val outFile = File(context.cacheDir, "nota_${sale.invoiceNo}_${settings.paperWidthMm}mm.pdf")
+        val safeInvoice = sale.invoiceNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(context.cacheDir, "nota_${safeInvoice}_${settings.paperWidthMm}mm.pdf")
         FileOutputStream(outFile).use { fos ->
             pdf.writeTo(fos)
         }
         pdf.close()
         return GeneratedPdfResult(file = outFile, pageWidthPt = finalPageWidth, pageHeightPt = finalPageHeight)
+    }
+
+    fun generateReceiptImageFile(
+        context: Context,
+        settings: StoreSettingsEntity,
+        sale: SaleEntity,
+        items: List<SaleItemEntity>
+    ): File {
+        val plan = buildReceiptRenderPlan(settings, sale, items)
+        val is80mm = settings.paperWidthMm >= 80
+        val targetWidthPx = if (is80mm) 900 else 720
+        val scale = targetWidthPx.toFloat() / plan.basePageWidth.toFloat()
+        val targetHeightPx = ceil(plan.measuredHeight * scale).toInt().coerceAtLeast(100)
+
+        val bitmap = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        // Warm paper background matching ReceiptPreviewDialog
+        canvas.drawColor(Color.rgb(255, 253, 247))
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(214, 211, 205)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        canvas.drawRect(1.5f, 1.5f, targetWidthPx - 1.5f, targetHeightPx - 1.5f, borderPaint)
+        canvas.save()
+        canvas.scale(scale, scale)
+        plan.drawContent(canvas)
+        canvas.restore()
+
+        val safeInvoice = sale.invoiceNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(context.cacheDir, "nota_${safeInvoice}_${settings.paperWidthMm}mm.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        bitmap.recycle()
+        return outFile
     }
 
     fun printTestPdf(context: Context, settings: StoreSettingsEntity) {
@@ -434,6 +490,27 @@ object ReceiptPdfHelper {
             context.startActivity(Intent.createChooser(intent, "Bagikan Nota PDF"))
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal membuat PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareReceiptImage(
+        context: Context,
+        settings: StoreSettingsEntity,
+        sale: SaleEntity,
+        items: List<SaleItemEntity>
+    ) {
+        try {
+            val imgFile = generateReceiptImageFile(context, settings, sale, items)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Nota ${sale.invoiceNo} - ${settings.storeName}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Bagikan Nota Gambar"))
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal membuat gambar nota: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
