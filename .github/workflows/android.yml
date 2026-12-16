@@ -65,17 +65,7 @@ jobs:
           name: kasirku-pos-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      
-      - name: Publish Latest Debug & Release APK        
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: debug-latest
-          name: Kasirku POS APK (Latest)
-          prerelease: true
-          make_latest: "false"
-          files: |
-            app/build/outputs/apk/debug/*.apk
-
+    
   build-release:
     name: Build Release APK & AAB
     runs-on: ubuntu-latest
