@@ -43,6 +43,8 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val debtsReceivables by viewModel.debtsReceivables.collectAsStateWithLifecycle()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
     val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
 
     val todaySales = remember(sales, todayKey) {
@@ -101,6 +103,7 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
                 SaleHistoryCard(
                     sale = s,
                     items = itemsBySale[s.id].orEmpty(),
+                    showCostAndProfit = showCostAndProfit,
                     onOpenReceipt = { viewModel.showReceiptForSale(s) }
                 )
             }
@@ -114,6 +117,8 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
 
     val monthKey = remember { formatMonthKey(System.currentTimeMillis()) }
     val monthSales = remember(sales, monthKey) { sales.filter { formatMonthKey(it.timestamp) == monthKey } }
@@ -181,6 +186,7 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
                 SaleHistoryCard(
                     sale = s,
                     items = itemsBySale[s.id].orEmpty(),
+                    showCostAndProfit = showCostAndProfit,
                     onOpenReceipt = { viewModel.showReceiptForSale(s) }
                 )
             }
@@ -193,6 +199,8 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
     val yearKey = remember { formatYearKey(System.currentTimeMillis()) }
 
     val yearSales = remember(sales, yearKey) { sales.filter { formatYearKey(it.timestamp) == yearKey } }
@@ -244,6 +252,7 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
                 SaleHistoryCard(
                     sale = s,
                     items = itemsBySale[s.id].orEmpty(),
+                    showCostAndProfit = showCostAndProfit,
                     onOpenReceipt = { viewModel.showReceiptForSale(s) }
                 )
             }
@@ -252,9 +261,10 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
 }
 
 @Composable
-private fun SaleHistoryCard(
+internal fun SaleHistoryCard(
     sale: SaleEntity,
     items: List<SaleItemEntity>,
+    showCostAndProfit: Boolean = false,
     onOpenReceipt: () -> Unit
 ) {
     Card(
@@ -333,6 +343,15 @@ private fun SaleHistoryCard(
                                     formatRupiah(item.subtotal),
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                                     fontWeight = FontWeight.Medium
+                                )
+                            }
+                            if (showCostAndProfit) {
+                                val netQty = (item.qty - item.returnedQty).coerceAtLeast(0)
+                                val itemProfit = (item.unitPrice - item.costPrice) * netQty
+                                Text(
+                                    "   Beli: ${formatRupiah(item.costPrice)} • Jual: ${formatRupiah(item.unitPrice)} • Laba: ${formatRupiah(itemProfit)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = if (itemProfit >= 0L) SuccessGreen else DangerRed
                                 )
                             }
                             if (item.returnedQty > 0) {

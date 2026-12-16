@@ -285,4 +285,66 @@ class ExampleUnitTest {
     assertEquals("A-008", keptUnique)
     assertEquals(8, advancedCounter)
   }
+
+  @Test
+  fun salesReportAggregator_computesItemProfitAndTopSellingProducts() {
+    assertFalse(PosViewModel.canRoleViewProfit("KASIR"))
+    assertFalse(PosViewModel.canRoleViewProfit("kasir"))
+    assertTrue(PosViewModel.canRoleViewProfit("OWNER"))
+    assertTrue(PosViewModel.canRoleViewProfit("ADMIN"))
+    assertTrue(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.LAPORAN_PENJUALAN.menuKey))
+
+    val now = System.currentTimeMillis()
+    val sales = listOf(
+      SaleEntity(
+        id = 1L, invoiceNo = "INV-1", queueNumber = "A-001", customerId = null,
+        customerName = "Umum", subtotal = 46000L, discountAmount = 0L, taxAmount = 0L,
+        total = 46000L, paidAmount = 50000L, changeAmount = 4000L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = now
+      ),
+      SaleEntity(
+        id = 2L, invoiceNo = "INV-2", queueNumber = "A-002", customerId = null,
+        customerName = "Budi", subtotal = 20000L, discountAmount = 0L, taxAmount = 0L,
+        total = 20000L, paidAmount = 20000L, changeAmount = 0L, paymentMethod = "QRIS",
+        cashboxId = 3L, operatorName = "Owner", timestamp = now
+      )
+    )
+    val items = listOf(
+      SaleItemEntity(
+        id = 1L, saleId = 1L, productId = 10L, productName = "Kopi Susu",
+        barcode = "111", qty = 2, returnedQty = 0, unitPrice = 18000L, costPrice = 11000L, subtotal = 36000L
+      ),
+      SaleItemEntity(
+        id = 2L, saleId = 1L, productId = 20L, productName = "Air Mineral",
+        barcode = "222", qty = 2, returnedQty = 0, unitPrice = 5000L, costPrice = 2500L, subtotal = 10000L
+      ),
+      SaleItemEntity(
+        id = 3L, saleId = 2L, productId = 20L, productName = "Air Mineral",
+        barcode = "222", qty = 5, returnedQty = 1, unitPrice = 5000L, costPrice = 2500L, subtotal = 25000L
+      )
+    )
+
+    val snapshot = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = items,
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.HARI_INI,
+      query = "",
+      referenceTimeMs = now
+    )
+
+    // Air Mineral netQty = 2 + (5 - 1) = 6; Kopi Susu netQty = 2
+    assertEquals(2, snapshot.itemSummaries.size)
+    val top = snapshot.topSellingProducts.first()
+    assertEquals("Air Mineral", top.productName)
+    assertEquals(6, top.netQty)
+    assertEquals(30000L, top.totalSell)
+    assertEquals(15000L, top.totalCost)
+    assertEquals(15000L, top.totalProfit)
+
+    // Total across both products: revenue = 36000 + 30000 = 66000; cost = 22000 + 15000 = 37000; profit = 29000
+    assertEquals(66000L, snapshot.totalRevenue)
+    assertEquals(37000L, snapshot.totalCost)
+    assertEquals(29000L, snapshot.totalProfit)
+    assertEquals(8, snapshot.totalNetQty)
+  }
 }

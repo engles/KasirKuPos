@@ -26,6 +26,7 @@ object RoleMenuDefaults {
         "cashbox",
         "arus_uang",
         "laporan_harian",
+        "laporan_penjualan",
         "pengaturan_printer",
         "pengaturan_mode",
         "pengaturan_password",
@@ -103,6 +104,7 @@ enum class AppScreen(
 
     // Laporan Umum
     LAPORAN_HARIAN("laporan_harian", "Laporan Harian", MenuGroup.LAPORAN_UMUM, "laporan_harian", isCore = true),
+    LAPORAN_PENJUALAN("laporan_penjualan", "Laporan Penjualan", MenuGroup.LAPORAN_UMUM, "laporan_penjualan", isCore = true),
     LAPORAN_BULANAN("laporan_bulanan", "Laporan Bulanan", MenuGroup.LAPORAN_UMUM, "laporan_bulanan"),
     LAPORAN_TAHUNAN("laporan_tahunan", "Laporan Tahunan", MenuGroup.LAPORAN_UMUM, "laporan_tahunan"),
     LAPORAN_SALDO("laporan_saldo", "Laporan Saldo", MenuGroup.LAPORAN_UMUM, "laporan_saldo"),

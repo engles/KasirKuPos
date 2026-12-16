@@ -1570,5 +1570,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         fun canRoleEditCashflow(role: String?): Boolean =
             !role.equals("KASIR", ignoreCase = true)
+
+        fun canRoleViewProfit(role: String?): Boolean =
+            !role.equals("KASIR", ignoreCase = true)
     }
 }

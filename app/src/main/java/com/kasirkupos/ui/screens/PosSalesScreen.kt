@@ -118,7 +118,7 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Cari nama / scan barcode...") },
+                    placeholder = { Text("Scan / ketik nama atau barcode...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -133,7 +133,7 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                         onSearch = { submitQuickSearch() },
                         onDone = { submitQuickSearch() }
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("pos_search_input")
@@ -141,6 +141,11 @@ fun PosSalesScreen(viewModel: PosViewModel) {
 
                 FilledTonalIconButton(
                     onClick = { showScanner = true },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
                     modifier = Modifier
                         .size(52.dp)
                         .testTag("pos_barcode_scan_btn")
@@ -150,11 +155,16 @@ fun PosSalesScreen(viewModel: PosViewModel) {
 
                 FilledTonalIconButton(
                     onClick = { showProductPicker = true },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
                     modifier = Modifier
                         .size(52.dp)
                         .testTag("pos_open_product_picker_btn")
                 ) {
-                    Icon(Icons.Default.GridView, contentDescription = "Pilih Produk")
+                    Icon(Icons.Default.AddShoppingCart, contentDescription = "Pilih Produk")
                 }
             }
 
@@ -247,12 +257,22 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "Daftar Belanja",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Daftar Belanja",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "${cart.size} jenis produk • $totalCartItems total qty",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (cart.isNotEmpty()) {
                         TextButton(
                             onClick = { viewModel.clearCart() },
@@ -260,16 +280,29 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                                 .heightIn(min = 48.dp)
                                 .testTag("pos_clear_cart_btn")
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
                             Text("Kosongkan", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    TextButton(
+                    FilledTonalButton(
                         onClick = { showProductPicker = true },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Tambah")
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tambah", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
