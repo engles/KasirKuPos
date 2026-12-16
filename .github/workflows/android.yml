@@ -66,8 +66,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       
-      - name: Publish Latest Debug & Release APK
-        if: "!startsWith(github.ref, 'refs/tags/')"
+      - name: Publish Latest Debug & Release APK        
         uses: softprops/action-gh-release@v2
         with:
           tag_name: debug-latest
