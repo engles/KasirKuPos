@@ -9,6 +9,8 @@ import com.kasirkupos.ui.navigation.RoleMenuDefaults
 import com.kasirkupos.ui.screens.resolveCashboxIdForPaymentMethod
 import com.kasirkupos.ui.viewmodel.PosViewModel
 import com.kasirkupos.util.LocalSqliteBackupManager
+import com.kasirkupos.util.PythonAnywhereConfig
+import com.kasirkupos.util.PythonAnywhereMode
 import com.kasirkupos.util.PythonAnywhereSqliteManager
 import com.kasirkupos.util.ReceiptPdfHelper
 import com.kasirkupos.util.ReceiptShareHelper
@@ -175,5 +177,33 @@ class ExampleUnitTest {
 
     val missingSome = LocalSqliteBackupManager.validateRequiredKasirKuTables(listOf("products", "sales"))
     assertEquals(listOf("cashboxes", "operators", "store_settings"), missingSome)
+  }
+
+  @Test
+  fun pythonAnywhereAutoSync_defaultsDisabledAndValidatesCredentialsPerMode() {
+    val defaults = PythonAnywhereConfig()
+    assertFalse(defaults.autoUploadEnabled)
+    assertFalse(defaults.autoRestoreOnStart)
+    assertFalse(PythonAnywhereSqliteManager.hasValidSyncCredentials(defaults))
+
+    val validFiles = PythonAnywhereConfig(
+      mode = PythonAnywhereMode.FILES_API,
+      username = "kasirkupos",
+      apiToken = "secret-token"
+    )
+    assertTrue(PythonAnywhereSqliteManager.hasValidSyncCredentials(validFiles))
+
+    val invalidFiles = validFiles.copy(username = "")
+    assertFalse(PythonAnywhereSqliteManager.hasValidSyncCredentials(invalidFiles))
+
+    val validWebApp = PythonAnywhereConfig(
+      mode = PythonAnywhereMode.WEB_APP,
+      webAppUrl = "https://kasirkupos.pythonanywhere.com",
+      apiToken = "secret-token"
+    )
+    assertTrue(PythonAnywhereSqliteManager.hasValidSyncCredentials(validWebApp))
+
+    val insecureWebApp = validWebApp.copy(webAppUrl = "http://kasirkupos.pythonanywhere.com")
+    assertFalse(PythonAnywhereSqliteManager.hasValidSyncCredentials(insecureWebApp))
   }
 }

@@ -17,9 +17,14 @@ import com.kasirkupos.util.PythonAnywhereSqliteManager
 import com.kasirkupos.util.RemoteTableSummary
 import com.kasirkupos.util.SqliteQueryResult
 import com.kasirkupos.util.StagedSqliteRestoreInfo
+import androidx.room.InvalidationTracker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class CartItemUi(
@@ -38,6 +43,7 @@ data class ReceiptPreviewState(
 data class PythonAnywhereUiState(
     val config: PythonAnywhereConfig = PythonAnywhereConfig(),
     val isLoading: Boolean = false,
+    val isAutoSyncing: Boolean = false,
     val statusMessage: String = "",
     val isError: Boolean = false,
     val remoteFileExists: Boolean? = null,
@@ -122,12 +128,62 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _localBackupState = MutableStateFlow(LocalBackupUiState())
     val localBackupState: StateFlow<LocalBackupUiState> = _localBackupState.asStateFlow()
 
+    private val _restartAppRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val restartAppRequired: SharedFlow<Unit> = _restartAppRequired.asSharedFlow()
+
+    private val syncMutex = Mutex()
+    private val autoUploadSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    @Volatile
+    private var suppressAutoUpload: Boolean = true
+
+    private val dbInvalidationObserver = object : InvalidationTracker.Observer(
+        "categories", "price_levels", "product_prices", "products",
+        "discount_packages", "stock_movements", "customers", "suppliers",
+        "operators", "cashboxes", "cash_flows", "sales", "sale_items",
+        "purchases", "purchase_items", "returns", "debts_receivables", "store_settings"
+    ) {
+        override fun onInvalidated(tables: Set<String>) {
+            if (!suppressAutoUpload && _isInitialized.value) {
+                autoUploadSignals.tryEmit(Unit)
+            }
+        }
+    }
+
     init {
         viewModelScope.launch {
+            suppressAutoUpload = true
             repo.seedIfNeeded()
             loadInitialPythonAnywhereState()
+            val ctx = getApplication<Application>()
+            val skipRestore = PythonAnywhereSqliteManager.consumeSkipNextAutoRestore(ctx)
+            val cfg = _pythonAnywhereState.value.config
+            if (!skipRestore && cfg.autoRestoreOnStart && PythonAnywhereSqliteManager.hasValidSyncCredentials(cfg)) {
+                val restored = runAutoRestoreOnStartup(cfg)
+                if (restored) {
+                    _isInitialized.value = true
+                    _restartAppRequired.tryEmit(Unit)
+                    return@launch
+                }
+            }
             _isInitialized.value = true
+            db.invalidationTracker.addObserver(dbInvalidationObserver)
+            delay(400L)
+            suppressAutoUpload = false
         }
+
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            autoUploadSignals
+                .debounce(2500L)
+                .collect {
+                    performAutoUploadIfEnabled()
+                }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { db.invalidationTracker.removeObserver(dbInvalidationObserver) }
     }
 
     fun emitMessage(msg: String) {
@@ -525,13 +581,18 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
+            suppressAutoUpload = true
             LocalSqliteBackupManager.applyStagedRestore(getApplication())
                 .onSuccess { msg ->
+                    if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
+                        PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
+                    }
                     _localBackupState.update { it.copy(isBusy = false, isError = false, statusMessage = msg) }
                     emitMessage(msg)
                     onRestartRequired()
                 }
                 .onFailure { err ->
+                    suppressAutoUpload = false
                     val msg = "Gagal restore SQLite: ${err.message ?: "Terjadi kesalahan"}"
                     _localBackupState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
                     emitMessage(msg)
@@ -545,6 +606,114 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(config = saved, statusMessage = "Konfigurasi PythonAnywhere disimpan", isError = false)
         }
         emitMessage("Konfigurasi PythonAnywhere disimpan")
+    }
+
+    fun updatePythonAnywhereAutoSync(
+        baseConfig: PythonAnywhereConfig,
+        autoUploadEnabled: Boolean,
+        autoRestoreOnStart: Boolean
+    ) {
+        val saved = PythonAnywhereSqliteManager.saveConfig(
+            getApplication(),
+            baseConfig.copy(
+                autoUploadEnabled = autoUploadEnabled,
+                autoRestoreOnStart = autoRestoreOnStart
+            )
+        )
+        val missingCreds = (autoUploadEnabled || autoRestoreOnStart) &&
+            !PythonAnywhereSqliteManager.hasValidSyncCredentials(saved)
+        val statusMsg = when {
+            missingCreds -> "AutoSync diaktifkan. Lengkapi URL/Username & API Token lalu simpan."
+            autoUploadEnabled && autoRestoreOnStart -> "AutoSync aktif: Auto Upload & Auto Pulihkan saat buka aplikasi"
+            autoUploadEnabled -> "AutoSync aktif: Auto Upload saat ada perubahan data"
+            autoRestoreOnStart -> "AutoSync aktif: Auto Pulihkan saat aplikasi dibuka"
+            else -> "AutoSync dinonaktifkan"
+        }
+        _pythonAnywhereState.update {
+            it.copy(config = saved, statusMessage = statusMsg, isError = false)
+        }
+        emitMessage(statusMsg)
+        if (autoUploadEnabled && !missingCreds && _isInitialized.value) {
+            autoUploadSignals.tryEmit(Unit)
+        }
+    }
+
+    private suspend fun runAutoRestoreOnStartup(cfg: PythonAnywhereConfig): Boolean = syncMutex.withLock {
+        val ctx = getApplication<Application>()
+        _pythonAnywhereState.update {
+            it.copy(isLoading = true, isError = false, statusMessage = "AutoSync: Mengunduh database dari PythonAnywhere...")
+        }
+        val downloadRes = PythonAnywhereSqliteManager.downloadAndInspectRemoteDatabase(ctx, cfg)
+        if (downloadRes.isFailure) {
+            val err = downloadRes.exceptionOrNull()?.message ?: "Gagal terhubung ke server"
+            val msg = "Auto-pulihkan dilewati: $err"
+            _pythonAnywhereState.update { it.copy(isLoading = false, isError = true, statusMessage = msg) }
+            emitMessage(msg)
+            return@withLock false
+        }
+        val restoreRes = PythonAnywhereSqliteManager.restorePreviewToLocalPosDatabase(ctx)
+        if (restoreRes.isFailure) {
+            val err = restoreRes.exceptionOrNull()?.message ?: "File server tidak kompatibel"
+            val msg = "Auto-pulihkan dilewati: $err"
+            _pythonAnywhereState.update { it.copy(isLoading = false, isError = true, statusMessage = msg) }
+            emitMessage(msg)
+            return@withLock false
+        }
+        PythonAnywhereSqliteManager.setSkipNextAutoRestore(ctx, true)
+        val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
+            ctx,
+            cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Auto-Pulihkan sukses")
+        )
+        _pythonAnywhereState.update {
+            it.copy(
+                config = updatedCfg,
+                isLoading = false,
+                isError = false,
+                statusMessage = "Auto-pulihkan database dari PythonAnywhere berhasil"
+            )
+        }
+        true
+    }
+
+    private suspend fun performAutoUploadIfEnabled() {
+        val ctx = getApplication<Application>()
+        val cfg = _pythonAnywhereState.value.config
+        if (!cfg.autoUploadEnabled || !PythonAnywhereSqliteManager.hasValidSyncCredentials(cfg) || suppressAutoUpload) {
+            return
+        }
+        syncMutex.withLock {
+            val latestCfg = _pythonAnywhereState.value.config
+            if (!latestCfg.autoUploadEnabled || !PythonAnywhereSqliteManager.hasValidSyncCredentials(latestCfg) || suppressAutoUpload) {
+                return@withLock
+            }
+            _pythonAnywhereState.update { it.copy(isAutoSyncing = true) }
+            PythonAnywhereSqliteManager.uploadLocalDatabase(ctx, latestCfg)
+                .onSuccess { msg ->
+                    val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
+                        ctx,
+                        latestCfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Auto-Upload sukses")
+                    )
+                    _pythonAnywhereState.update {
+                        it.copy(
+                            config = updatedCfg,
+                            isAutoSyncing = false,
+                            statusMessage = "AutoSync: $msg",
+                            isError = false,
+                            remoteFileExists = true
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = "Auto-Upload gagal: ${err.message ?: "Koneksi terganggu"}"
+                    _pythonAnywhereState.update {
+                        it.copy(
+                            isAutoSyncing = false,
+                            statusMessage = msg,
+                            isError = true
+                        )
+                    }
+                }
+        }
     }
 
     fun testPythonAnywhereConnection(config: PythonAnywhereConfig) {
@@ -576,28 +745,30 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val saved = PythonAnywhereSqliteManager.saveConfig(getApplication(), config)
         _pythonAnywhereState.update { it.copy(config = saved, isLoading = true, isError = false, statusMessage = "Mengunggah kasirku_pos.db ke PythonAnywhere...") }
         viewModelScope.launch {
-            PythonAnywhereSqliteManager.uploadLocalDatabase(getApplication(), saved)
-                .onSuccess { msg ->
-                    val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
-                        getApplication(),
-                        saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Upload DB sukses")
-                    )
-                    _pythonAnywhereState.update {
-                        it.copy(
-                            config = updatedCfg,
-                            isLoading = false,
-                            statusMessage = msg,
-                            isError = false,
-                            remoteFileExists = true
+            syncMutex.withLock {
+                PythonAnywhereSqliteManager.uploadLocalDatabase(getApplication(), saved)
+                    .onSuccess { msg ->
+                        val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
+                            getApplication(),
+                            saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Upload DB sukses")
                         )
+                        _pythonAnywhereState.update {
+                            it.copy(
+                                config = updatedCfg,
+                                isLoading = false,
+                                statusMessage = msg,
+                                isError = false,
+                                remoteFileExists = true
+                            )
+                        }
+                        emitMessage(msg)
                     }
-                    emitMessage(msg)
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Gagal mengunggah database"
-                    _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
-                    emitMessage(msg)
-                }
+                    .onFailure { err ->
+                        val msg = err.message ?: "Gagal mengunggah database"
+                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
+                        emitMessage(msg)
+                    }
+            }
         }
     }
 
@@ -605,33 +776,35 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val saved = PythonAnywhereSqliteManager.saveConfig(getApplication(), config)
         _pythonAnywhereState.update { it.copy(config = saved, isLoading = true, isError = false, statusMessage = "Mengunduh database SQLite dari PythonAnywhere...") }
         viewModelScope.launch {
-            PythonAnywhereSqliteManager.downloadAndInspectRemoteDatabase(getApplication(), saved)
-                .onSuccess { summary ->
-                    val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
-                        getApplication(),
-                        saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Download DB sukses")
-                    )
-                    _pythonAnywhereState.update {
-                        it.copy(
-                            config = updatedCfg,
-                            isLoading = false,
-                            statusMessage = summary.message,
-                            isError = false,
-                            remoteFileExists = true,
-                            hasDownloadedPreview = true,
-                            previewSizeBytes = summary.sizeBytes ?: 0L,
-                            tables = summary.tables,
-                            selectedTable = summary.tables.firstOrNull()?.name,
-                            queryResult = null
+            syncMutex.withLock {
+                PythonAnywhereSqliteManager.downloadAndInspectRemoteDatabase(getApplication(), saved)
+                    .onSuccess { summary ->
+                        val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
+                            getApplication(),
+                            saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Download DB sukses")
                         )
+                        _pythonAnywhereState.update {
+                            it.copy(
+                                config = updatedCfg,
+                                isLoading = false,
+                                statusMessage = summary.message,
+                                isError = false,
+                                remoteFileExists = true,
+                                hasDownloadedPreview = true,
+                                previewSizeBytes = summary.sizeBytes ?: 0L,
+                                tables = summary.tables,
+                                selectedTable = summary.tables.firstOrNull()?.name,
+                                queryResult = null
+                            )
+                        }
+                        emitMessage(summary.message)
                     }
-                    emitMessage(summary.message)
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Gagal mengunduh database"
-                    _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
-                    emitMessage(msg)
-                }
+                    .onFailure { err ->
+                        val msg = err.message ?: "Gagal mengunduh database"
+                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
+                        emitMessage(msg)
+                    }
+            }
         }
     }
 
@@ -684,17 +857,24 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreDownloadedDatabase(onRestartRequired: () -> Unit) {
         _pythonAnywhereState.update { it.copy(isLoading = true, isError = false, statusMessage = "Memulihkan database POS lokal...") }
         viewModelScope.launch {
-            PythonAnywhereSqliteManager.restorePreviewToLocalPosDatabase(getApplication())
-                .onSuccess { msg ->
-                    _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = false) }
-                    emitMessage(msg)
-                    onRestartRequired()
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Gagal memulihkan database"
-                    _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
-                    emitMessage(msg)
-                }
+            syncMutex.withLock {
+                suppressAutoUpload = true
+                PythonAnywhereSqliteManager.restorePreviewToLocalPosDatabase(getApplication())
+                    .onSuccess { msg ->
+                        if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
+                            PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
+                        }
+                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = false) }
+                        emitMessage(msg)
+                        onRestartRequired()
+                    }
+                    .onFailure { err ->
+                        suppressAutoUpload = false
+                        val msg = err.message ?: "Gagal memulihkan database"
+                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
+                        emitMessage(msg)
+                    }
+            }
         }
     }
 

@@ -40,7 +40,9 @@ data class PythonAnywhereConfig(
     val webAppUrl: String = "",
     val apiToken: String = "",
     val lastSyncAt: Long = 0L,
-    val lastSyncNote: String = ""
+    val lastSyncNote: String = "",
+    val autoUploadEnabled: Boolean = false,
+    val autoRestoreOnStart: Boolean = false
 )
 
 data class RemoteTableSummary(
@@ -72,6 +74,9 @@ object PythonAnywhereSqliteManager {
     private const val KEY_API_TOKEN = "api_token"
     private const val KEY_LAST_SYNC_AT = "last_sync_at"
     private const val KEY_LAST_SYNC_NOTE = "last_sync_note"
+    private const val KEY_AUTO_UPLOAD = "auto_upload_enabled"
+    private const val KEY_AUTO_RESTORE = "auto_restore_on_start"
+    private const val KEY_SKIP_NEXT_AUTO_RESTORE = "skip_next_auto_restore"
 
     private const val PREVIEW_DB_NAME = "pythonanywhere_remote_preview.db"
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
@@ -99,7 +104,9 @@ object PythonAnywhereSqliteManager {
             webAppUrl = prefs.getString(KEY_WEB_APP_URL, "") ?: "",
             apiToken = prefs.getString(KEY_API_TOKEN, "") ?: "",
             lastSyncAt = prefs.getLong(KEY_LAST_SYNC_AT, 0L),
-            lastSyncNote = prefs.getString(KEY_LAST_SYNC_NOTE, "") ?: ""
+            lastSyncNote = prefs.getString(KEY_LAST_SYNC_NOTE, "") ?: "",
+            autoUploadEnabled = prefs.getBoolean(KEY_AUTO_UPLOAD, false),
+            autoRestoreOnStart = prefs.getBoolean(KEY_AUTO_RESTORE, false)
         )
     }
 
@@ -129,9 +136,34 @@ object PythonAnywhereSqliteManager {
             .putString(KEY_API_TOKEN, saved.apiToken)
             .putLong(KEY_LAST_SYNC_AT, saved.lastSyncAt)
             .putString(KEY_LAST_SYNC_NOTE, saved.lastSyncNote)
+            .putBoolean(KEY_AUTO_UPLOAD, saved.autoUploadEnabled)
+            .putBoolean(KEY_AUTO_RESTORE, saved.autoRestoreOnStart)
             .apply()
 
         return saved
+    }
+
+    fun setSkipNextAutoRestore(context: Context, skip: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SKIP_NEXT_AUTO_RESTORE, skip)
+            .apply()
+    }
+
+    fun consumeSkipNextAutoRestore(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val shouldSkip = prefs.getBoolean(KEY_SKIP_NEXT_AUTO_RESTORE, false)
+        if (shouldSkip) {
+            prefs.edit().putBoolean(KEY_SKIP_NEXT_AUTO_RESTORE, false).apply()
+        }
+        return shouldSkip
+    }
+
+    fun hasValidSyncCredentials(config: PythonAnywhereConfig): Boolean {
+        if (config.apiToken.isBlank()) return false
+        return when (config.mode) {
+            PythonAnywhereMode.FILES_API -> USERNAME_REGEX.matches(config.username.trim())
+            PythonAnywhereMode.WEB_APP -> validateHttpsUrl(config.webAppUrl).isSuccess
+        }
     }
 
     fun getPreviewFile(context: Context): File = File(context.cacheDir, PREVIEW_DB_NAME)

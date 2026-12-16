@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +22,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -54,6 +57,8 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
     var remotePath by remember(uiState.config) { mutableStateOf(uiState.config.remotePath) }
     var webAppUrl by remember(uiState.config) { mutableStateOf(uiState.config.webAppUrl) }
     var apiToken by remember(uiState.config) { mutableStateOf(uiState.config.apiToken) }
+    var autoUploadEnabled by remember(uiState.config) { mutableStateOf(uiState.config.autoUploadEnabled) }
+    var autoRestoreOnStart by remember(uiState.config) { mutableStateOf(uiState.config.autoRestoreOnStart) }
     var showToken by remember { mutableStateOf(false) }
 
     var sqlInput by remember { mutableStateOf("SELECT * FROM products LIMIT 25") }
@@ -71,7 +76,9 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
         username = username,
         remotePath = remotePath,
         webAppUrl = webAppUrl,
-        apiToken = apiToken
+        apiToken = apiToken,
+        autoUploadEnabled = autoUploadEnabled,
+        autoRestoreOnStart = autoRestoreOnStart
     )
 
     LazyColumn(
@@ -327,6 +334,171 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    val draftCfg = currentConfig()
+                    val hasValidCreds = PythonAnywhereSqliteManager.hasValidSyncCredentials(draftCfg)
+                    val anyAutoSyncActive = autoUploadEnabled || autoRestoreOnStart
+                    Surface(
+                        color = if (anyAutoSyncActive) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (anyAutoSyncActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = null,
+                                        tint = if (anyAutoSyncActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Checklist AutoSync Database",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (uiState.isAutoSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (anyAutoSyncActive) {
+                                            SuccessGreen.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = if (uiState.isAutoSyncing) "Menyinkronkan..." else if (anyAutoSyncActive) "Aktif" else "Manual",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (anyAutoSyncActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Checkbox) {
+                                        val next = !autoUploadEnabled
+                                        autoUploadEnabled = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart)
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = autoUploadEnabled,
+                                    onCheckedChange = { next ->
+                                        autoUploadEnabled = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart)
+                                    },
+                                    modifier = Modifier.testTag("pa_autosync_upload_checkbox")
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto Upload saat ada perubahan data",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Otomatis mengunggah database ke PythonAnywhere setelah transaksi atau edit data tanpa klik Upload DB.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Checkbox) {
+                                        val next = !autoRestoreOnStart
+                                        autoRestoreOnStart = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next)
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = autoRestoreOnStart,
+                                    onCheckedChange = { next ->
+                                        autoRestoreOnStart = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next)
+                                    },
+                                    modifier = Modifier.testTag("pa_autosync_restore_checkbox")
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto Pulihkan saat aplikasi dibuka",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Otomatis mengunduh dan memulihkan database dari PythonAnywhere ketika aplikasi dibuka tanpa klik Pulihkan manual.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (anyAutoSyncActive && !hasValidCreds) {
+                                Text(
+                                    text = "Lengkapi URL/Username dan API Token pada form koneksi di atas agar AutoSync dapat berjalan.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

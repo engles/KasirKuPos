@@ -1,5 +1,6 @@
 package com.kasirkupos
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -49,6 +50,15 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.snackbarMessage.collect { msg ->
                     snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                }
+            }
+            LaunchedEffect(Unit) {
+                viewModel.restartAppRequired.collect {
+                    val restartIntent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    }
+                    startActivity(restartIntent)
+                    finish()
                 }
             }
 
