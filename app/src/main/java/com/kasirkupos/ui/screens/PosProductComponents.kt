@@ -9,9 +9,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +35,7 @@ import com.kasirkupos.ui.theme.DangerRed
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
 import com.kasirkupos.ui.theme.SuccessGreen
 import com.kasirkupos.ui.theme.WarningAmber
+import com.kasirkupos.ui.viewmodel.CartItemUi
 import com.kasirkupos.util.formatRupiah
 
 @Composable
@@ -367,4 +370,96 @@ internal fun parseCategoryColor(hex: String?, fallback: Color): Color {
     return runCatching {
         Color(android.graphics.Color.parseColor(hex))
     }.getOrDefault(fallback)
+}
+
+@Composable
+internal fun ReceiptStyleCartLine(
+    item: CartItemUi,
+    compact: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onRemove: () -> Unit,
+    onEditQty: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = if (compact) 2.dp else 4.dp)
+            .testTag("shopping_item_${item.product.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                item.product.name,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                fontWeight = FontWeight.SemiBold,
+                color = ReceiptPaperInk,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onRemove) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Hapus ${item.product.name}",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDecrease) {
+                    Icon(
+                        Icons.Default.RemoveCircleOutline,
+                        contentDescription = "Kurangi jumlah",
+                        tint = ReceiptPaperInk,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Surface(
+                    onClick = onEditQty,
+                    shape = RoundedCornerShape(6.dp),
+                    color = ReceiptPaperDivider.copy(alpha = 0.35f),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(
+                            "${item.qty}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = ReceiptPaperInk
+                        )
+                    }
+                }
+                IconButton(onClick = onIncrease) {
+                    Icon(
+                        Icons.Default.AddCircle,
+                        contentDescription = "Tambah jumlah",
+                        tint = ReceiptPaperInk,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    "x ${formatRupiah(item.unitPrice)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = ReceiptPaperMutedInk
+                )
+            }
+            Text(
+                formatRupiah(item.subtotal),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                fontWeight = FontWeight.Bold,
+                color = ReceiptPaperInk
+            )
+        }
+        HorizontalDivider(color = ReceiptPaperDivider.copy(alpha = 0.55f))
+    }
 }

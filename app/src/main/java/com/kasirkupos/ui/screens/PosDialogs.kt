@@ -6,10 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -83,12 +87,20 @@ internal fun ProductPickerDialog(
     products: List<ProductEntity>,
     categories: List<CategoryEntity>,
     cart: List<CartItemUi>,
+    posLayoutMode: String = "GRID",
+    compactMode: Boolean = false,
     resolvePrice: (ProductEntity) -> Long,
     onAddProduct: (ProductEntity) -> Unit,
+    onDecreaseProduct: (ProductEntity) -> Unit = {},
+    onEditCartItemQty: (CartItemUi) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
+
+    val categoryMap = remember(categories) { categories.associateBy { it.id } }
+    val cartQtyMap = remember(cart) { cart.associate { it.product.id to it.qty } }
+    val isGridMode = !posLayoutMode.equals("LIST", ignoreCase = true)
 
     val filtered = remember(products, query, selectedCategoryId) {
         val q = query.trim().lowercase()
@@ -169,26 +181,33 @@ internal fun ProductPickerDialog(
                         FilterChip(
                             selected = selectedCategoryId == null,
                             onClick = { selectedCategoryId = null },
-                            label = { Text("Semua") }
+                            label = { Text("Semua") },
+                            shape = CircleShape
                         )
                         categories.forEach { cat ->
+                            val dotColor = parseCategoryColor(cat.colorHex, MaterialTheme.colorScheme.primary)
                             FilterChip(
                                 selected = selectedCategoryId == cat.id,
                                 onClick = { selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id },
-                                label = { Text(cat.name) }
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                },
+                                label = { Text(cat.name) },
+                                shape = CircleShape
                             )
                         }
                     }
 
-                    // Paper receipt-style product catalog list
-                    Surface(
+                    // Product catalog follows Pengaturan Mode (Grid Kartu or Daftar Baris)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
-                        color = ReceiptPaperBg,
-                        contentColor = ReceiptPaperInk,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ReceiptPaperBorder)
+                            .weight(1f)
                     ) {
                         if (filtered.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -198,65 +217,57 @@ internal fun ProductPickerDialog(
                                     subtitle = "Coba kata kunci atau kategori lain."
                                 )
                             }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                        } else if (isGridMode) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 148.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("pos_picker_grid"),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 items(filtered, key = { it.id }) { product ->
+                                    val cat = categoryMap[product.categoryId]
                                     val price = resolvePrice(product)
-                                    val inCartQty = cart.firstOrNull { it.product.id == product.id }?.qty ?: 0
-                                    Surface(
-                                        onClick = { onAddProduct(product) },
-                                        color = if (inCartQty > 0) Color(0xFFEAF7EF) else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    product.name,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = ReceiptPaperInk,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    "  Stok: ${product.stock} ${product.unit} • ${product.barcode}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                                    color = ReceiptPaperMutedInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text(
-                                                    formatRupiah(price),
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                if (inCartQty > 0) {
-                                                    Text(
-                                                        "Di nota: ${inCartQty}x",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF166534)
-                                                    )
-                                                }
-                                            }
+                                    val inCartQty = cartQtyMap[product.id] ?: 0
+                                    PosProductGridCard(
+                                        product = product,
+                                        category = cat,
+                                        unitPrice = price,
+                                        inCartQty = inCartQty,
+                                        compact = compactMode,
+                                        onAdd = { onAddProduct(product) },
+                                        onBadgeClick = {
+                                            cart.firstOrNull { it.product.id == product.id }?.let(onEditCartItemQty)
                                         }
-                                    }
-                                    HorizontalDivider(color = ReceiptPaperDivider.copy(alpha = 0.7f))
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("pos_picker_list"),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(filtered, key = { it.id }) { product ->
+                                    val cat = categoryMap[product.categoryId]
+                                    val price = resolvePrice(product)
+                                    val inCartQty = cartQtyMap[product.id] ?: 0
+                                    PosProductListRow(
+                                        product = product,
+                                        category = cat,
+                                        unitPrice = price,
+                                        inCartQty = inCartQty,
+                                        compact = compactMode,
+                                        onAdd = { onAddProduct(product) },
+                                        onDecrease = { onDecreaseProduct(product) },
+                                        onEditQty = {
+                                            cart.firstOrNull { it.product.id == product.id }?.let(onEditCartItemQty)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -405,7 +416,7 @@ internal fun CheckoutModalDialog(
                     }
                 }
 
-                // Scrollable Body
+                // Scrollable Body: Summary (Subtotal, Total Bayar, Kembalian) at top; Discounts at bottom
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -413,38 +424,39 @@ internal fun CheckoutModalDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (discountPackages.isNotEmpty()) {
-                        Text("Paket Diskon", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = selectedDiscountPkgId == null,
-                                onClick = { onSelectDiscountPkg(null) },
-                                label = { Text("Tanpa Paket") }
-                            )
-                            discountPackages.forEach { p ->
-                                FilterChip(
-                                    selected = selectedDiscountPkgId == p.id,
-                                    onClick = { onSelectDiscountPkg(p.id) },
-                                    label = { Text(p.name) }
-                                )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text("Subtotal")
+                                Text(formatRupiah(subtotal), fontFamily = JetBrainsMonoFamily)
+                            }
+                            if (totalDiscount > 0L) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Total Diskon")
+                                    Text("-${formatRupiah(totalDiscount)}", fontFamily = JetBrainsMonoFamily)
+                                }
+                            }
+                            if (taxAmount > 0L) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Pajak ($taxPercent%)")
+                                    Text(formatRupiah(taxAmount), fontFamily = JetBrainsMonoFamily)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                Text("TOTAL BAYAR", fontWeight = FontWeight.Bold)
+                                Text(formatRupiah(grandTotal), fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
+                            }
+                            if (paymentMethod != "TEMPO") {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("Kembalian")
+                                    Text(formatRupiah(changeVal), fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
-
-                    OutlinedTextField(
-                        value = manualDiscText,
-                        onValueChange = {
-                            manualDiscText = it.filter { ch -> ch.isDigit() }
-                            onManualDiscountChange(manualDiscText.toLongOrNull() ?: 0L)
-                        },
-                        label = { Text("Diskon Tambahan (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
 
                     Text("Metode Pembayaran", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Row(
@@ -513,39 +525,38 @@ internal fun CheckoutModalDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                                Text("Subtotal")
-                                Text(formatRupiah(subtotal), fontFamily = JetBrainsMonoFamily)
-                            }
-                            if (totalDiscount > 0L) {
-                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                                    Text("Total Diskon")
-                                    Text("-${formatRupiah(totalDiscount)}", fontFamily = JetBrainsMonoFamily)
-                                }
-                            }
-                            if (taxAmount > 0L) {
-                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                                    Text("Pajak ($taxPercent%)")
-                                    Text(formatRupiah(taxAmount), fontFamily = JetBrainsMonoFamily)
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                                Text("TOTAL BAYAR", fontWeight = FontWeight.Bold)
-                                Text(formatRupiah(grandTotal), fontWeight = FontWeight.Bold, fontFamily = JetBrainsMonoFamily)
-                            }
-                            if (paymentMethod != "TEMPO") {
-                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                                    Text("Kembalian")
-                                    Text(formatRupiah(changeVal), fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colorScheme.primary)
-                                }
+                    if (discountPackages.isNotEmpty()) {
+                        Text("Paket Diskon", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedDiscountPkgId == null,
+                                onClick = { onSelectDiscountPkg(null) },
+                                label = { Text("Tanpa Paket") }
+                            )
+                            discountPackages.forEach { p ->
+                                FilterChip(
+                                    selected = selectedDiscountPkgId == p.id,
+                                    onClick = { onSelectDiscountPkg(p.id) },
+                                    label = { Text(p.name) }
+                                )
                             }
                         }
                     }
+
+                    OutlinedTextField(
+                        value = manualDiscText,
+                        onValueChange = {
+                            manualDiscText = it.filter { ch -> ch.isDigit() }
+                            onManualDiscountChange(manualDiscText.toLongOrNull() ?: 0L)
+                        },
+                        label = { Text("Diskon Tambahan (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // Bottom Action Dock matching ReceiptPreviewDialog
@@ -669,7 +680,7 @@ internal fun CartReviewDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .testTag("pos_shopping_list"),
+                                .testTag("cart_review_list"),
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             item(key = "cart_hdr") {
@@ -830,7 +841,7 @@ internal fun CartReviewDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("pos_clear_cart_btn")
+                                .testTag("cart_review_clear_btn")
                         ) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))

@@ -6,14 +6,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,13 +31,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kasirkupos.data.local.CategoryEntity
-import com.kasirkupos.data.local.ProductEntity
 import com.kasirkupos.ui.components.EmptyStateView
-import com.kasirkupos.ui.theme.DangerRed
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
 import com.kasirkupos.ui.theme.SuccessGreen
-import com.kasirkupos.ui.theme.WarningAmber
 import com.kasirkupos.ui.viewmodel.CartItemUi
 import com.kasirkupos.ui.viewmodel.PosViewModel
 import com.kasirkupos.util.BarcodeScannerDialog
@@ -65,26 +57,23 @@ fun PosSalesScreen(viewModel: PosViewModel) {
     val manualDiscount by viewModel.manualDiscount.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
     var showScanner by remember { mutableStateOf(false) }
+    var showProductPicker by remember { mutableStateOf(false) }
     var showCartReview by remember { mutableStateOf(false) }
     var showCheckoutDialog by remember { mutableStateOf(false) }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var qtyEditTarget by remember { mutableStateOf<CartItemUi?>(null) }
 
-    val categoryMap = remember(categories) { categories.associateBy { it.id } }
-    val cartQtyMap = remember(cart) { cart.associate { it.product.id to it.qty } }
-
-    val visibleProducts = remember(products, searchQuery, selectedCategoryId) {
+    val quickSearchResults = remember(products, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        products.filter { p ->
-            p.isActive &&
-                (selectedCategoryId == null || p.categoryId == selectedCategoryId) &&
-                (q.isEmpty() ||
-                    p.name.lowercase().contains(q) ||
-                    p.barcode.lowercase().contains(q) ||
-                    p.sku.lowercase().contains(q))
-        }
+        if (q.isEmpty()) emptyList()
+        else products.filter {
+            it.isActive && (
+                it.name.lowercase().contains(q) ||
+                    it.barcode.lowercase().contains(q) ||
+                    it.sku.lowercase().contains(q)
+                )
+        }.take(5)
     }
 
     fun submitQuickSearch() {
@@ -93,11 +82,11 @@ fun PosSalesScreen(viewModel: PosViewModel) {
         val exactMatch = products.firstOrNull {
             it.isActive && (it.barcode.equals(q, ignoreCase = true) || it.sku.equals(q, ignoreCase = true))
         }
-        val target = exactMatch ?: visibleProducts.singleOrNull()
+        val target = exactMatch ?: quickSearchResults.singleOrNull()
         if (target != null) {
             viewModel.addToCart(target)
             searchQuery = ""
-        } else if (visibleProducts.isEmpty()) {
+        } else if (quickSearchResults.isEmpty()) {
             viewModel.emitMessage("Produk '$q' tidak ditemukan")
         }
     }
@@ -107,219 +96,274 @@ fun PosSalesScreen(viewModel: PosViewModel) {
     val activeCustomer = customers.firstOrNull { it.id == selectedCustomerId }
     val customerName = activeCustomer?.name ?: "Pelanggan Umum"
     val operatorName = currentOperator?.name ?: "Kasir"
-    val isGridMode = !settings.posLayoutMode.equals("LIST", ignoreCase = true)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Search + Barcode Scan + Category & Customer Filters
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 12.dp,
+                    bottom = if (cart.isNotEmpty()) 94.dp else 12.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top Search + Barcode Scan + Pilih Produk
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(
-                        horizontal = 14.dp,
-                        vertical = if (settings.compactMode) 8.dp else 10.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (settings.compactMode) 6.dp else 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Cari produk atau barcode...") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = { submitQuickSearch() },
-                                onDone = { submitQuickSearch() }
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("pos_search_input")
-                        )
-
-                        Surface(
-                            onClick = { showScanner = true },
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .size(54.dp)
-                                .testTag("pos_barcode_scan_btn")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.QrCodeScanner,
-                                    contentDescription = "Scan Barcode",
-                                    modifier = Modifier.size(26.dp)
-                                )
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Cari nama / scan barcode...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
                             }
                         }
-                    }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { submitQuickSearch() },
+                        onDone = { submitQuickSearch() }
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("pos_search_input")
+                )
 
-                    // Category Filter Chips with Colored Dot
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = selectedCategoryId == null,
-                            onClick = { selectedCategoryId = null },
-                            label = { Text("Semua") },
-                            shape = CircleShape
+                FilledTonalIconButton(
+                    onClick = { showScanner = true },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .testTag("pos_barcode_scan_btn")
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode")
+                }
+
+                FilledTonalIconButton(
+                    onClick = { showProductPicker = true },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .testTag("pos_open_product_picker_btn")
+                ) {
+                    Icon(Icons.Default.GridView, contentDescription = "Pilih Produk")
+                }
+            }
+
+            // Quick search suggestions dropdown when typing
+            AnimatedVisibility(visible = searchQuery.isNotBlank()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    if (quickSearchResults.isEmpty()) {
+                        Text(
+                            "Produk tidak ditemukan untuk \"$searchQuery\"",
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        categories.forEach { cat ->
-                            val dotColor = parseCategoryColor(cat.colorHex, MaterialTheme.colorScheme.primary)
-                            FilterChip(
-                                selected = selectedCategoryId == cat.id,
-                                onClick = {
-                                    selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id
-                                },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor)
+                    } else {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            quickSearchResults.forEach { product ->
+                                val unitPrice = viewModel.resolveUnitPrice(product, selectedPriceLevelId)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            viewModel.addToCart(product)
+                                            searchQuery = ""
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            product.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "Stok: ${product.stock} ${product.unit} • ${product.barcode}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        formatRupiah(unitPrice),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
-                                },
-                                label = { Text(cat.name) },
-                                shape = CircleShape
-                            )
-                        }
-                    }
-
-                    // Customer & Price Level Chips Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = activeCustomer != null && activeCustomer.id != 1L,
-                            onClick = { showCustomerPicker = true },
-                            label = { Text(customerName) },
-                            leadingIcon = {
-                                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            modifier = Modifier.testTag("pos_customer_chip")
-                        )
-
-                        priceLevels.forEach { level ->
-                            FilterChip(
-                                selected = selectedPriceLevelId == level.id,
-                                onClick = { viewModel.selectPriceLevel(level.id) },
-                                label = { Text(level.name) }
-                            )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            }
                         }
                     }
                 }
             }
 
-            // Product Catalog List / Grid according to Pengaturan Mode (posLayoutMode)
-            val bottomContentPadding = if (cart.isNotEmpty()) 104.dp else 16.dp
-            if (visibleProducts.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyStateView(
-                        icon = Icons.Default.Inventory2,
-                        title = "Produk Tidak Ditemukan",
-                        subtitle = if (searchQuery.isNotBlank() || selectedCategoryId != null) {
-                            "Coba ubah kata kunci pencarian atau pilih kategori Semua."
-                        } else {
-                            "Tambahkan produk di menu Data Produk untuk mulai berjualan."
-                        }
+            // Customer & Price Level chips row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activeCustomer != null && activeCustomer.id != 1L,
+                    onClick = { showCustomerPicker = true },
+                    label = { Text(customerName) },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("pos_customer_chip")
+                )
+
+                priceLevels.forEach { level ->
+                    FilterChip(
+                        selected = selectedPriceLevelId == level.id,
+                        onClick = { viewModel.selectPriceLevel(level.id) },
+                        label = { Text(level.name) }
                     )
                 }
-            } else if (isGridMode) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 156.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("pos_products_grid"),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 10.dp,
-                        bottom = bottomContentPadding
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(visibleProducts, key = { it.id }) { product ->
-                        val cat = categoryMap[product.categoryId]
-                        val unitPrice = viewModel.resolveUnitPrice(product, selectedPriceLevelId)
-                        val inCartQty = cartQtyMap[product.id] ?: 0
-                        PosProductGridCard(
-                            product = product,
-                            category = cat,
-                            unitPrice = unitPrice,
-                            inCartQty = inCartQty,
-                            compact = settings.compactMode,
-                            onAdd = { viewModel.addToCart(product) },
-                            onBadgeClick = {
-                                val cartItem = cart.firstOrNull { it.product.id == product.id }
-                                if (cartItem != null) qtyEditTarget = cartItem
-                            }
-                        )
+            }
+
+            // Daftar Belanja Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Daftar Belanja",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (cart.isNotEmpty()) {
+                        TextButton(
+                            onClick = { viewModel.clearCart() },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("pos_clear_cart_btn")
+                        ) {
+                            Text("Kosongkan", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(
+                        onClick = { showProductPicker = true },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tambah")
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("pos_products_list"),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 10.dp,
-                        bottom = bottomContentPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(visibleProducts, key = { it.id }) { product ->
-                        val cat = categoryMap[product.categoryId]
-                        val unitPrice = viewModel.resolveUnitPrice(product, selectedPriceLevelId)
-                        val inCartQty = cartQtyMap[product.id] ?: 0
-                        PosProductListRow(
-                            product = product,
-                            category = cat,
-                            unitPrice = unitPrice,
-                            inCartQty = inCartQty,
-                            compact = settings.compactMode,
-                            onAdd = { viewModel.addToCart(product) },
-                            onDecrease = { viewModel.updateCartQty(product.id, inCartQty - 1) },
-                            onEditQty = {
-                                val cartItem = cart.firstOrNull { it.product.id == product.id }
-                                if (cartItem != null) qtyEditTarget = cartItem
+            }
+
+            // Receipt-paper Shopping List matching ReceiptPreviewDialog
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                color = ReceiptPaperBg,
+                contentColor = ReceiptPaperInk,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ReceiptPaperBorder)
+            ) {
+                if (cart.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            EmptyStateView(
+                                icon = Icons.Default.ReceiptLong,
+                                title = "Daftar Belanja Masih Kosong",
+                                subtitle = "Scan barcode, cari produk di atas, atau tekan Tambah Produk.",
+                                modifier = Modifier.padding(12.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = { showScanner = true },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Scan Barcode")
+                                }
+                                Button(
+                                    onClick = { showProductPicker = true },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.AddShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Pilih Produk")
+                                }
                             }
-                        )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("pos_shopping_list"),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        item(key = "receipt_header") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    settings.storeName.uppercase(),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    fontWeight = FontWeight.Bold,
+                                    color = ReceiptPaperInk
+                                )
+                                if (settings.tagline.isNotBlank()) {
+                                    Text(
+                                        settings.tagline,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = ReceiptPaperMutedInk
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+                                ReceiptPaperRow("Kasir", operatorName)
+                                ReceiptPaperRow("Pelanggan", customerName)
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+                            }
+                        }
+
+                        items(cart, key = { it.product.id }) { item ->
+                            ReceiptStyleCartLine(
+                                item = item,
+                                compact = settings.compactMode,
+                                onDecrease = { viewModel.updateCartQty(item.product.id, item.qty - 1) },
+                                onIncrease = { viewModel.updateCartQty(item.product.id, item.qty + 1) },
+                                onRemove = { viewModel.updateCartQty(item.product.id, 0) },
+                                onEditQty = { qtyEditTarget = item }
+                            )
+                        }
+
+                        item(key = "receipt_footer_summary") {
+                            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                ReceiptPaperRow("Total Item", "$totalCartItems pcs")
+                                Spacer(Modifier.height(4.dp))
+                                ReceiptPaperRow("SUBTOTAL", formatRupiah(cartSubtotal), bold = true)
+                            }
+                        }
                     }
                 }
             }
@@ -344,22 +388,24 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { showCartReview = true }
-                            .padding(end = 10.dp),
+                            .padding(end = 10.dp)
+                            .testTag("pos_cart_review_trigger"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(modifier = Modifier.padding(top = 4.dp, end = 4.dp)) {
                             Icon(
                                 imageVector = Icons.Default.ShoppingCart,
-                                contentDescription = "Lihat Keranjang",
+                                contentDescription = "Lihat Rincian Keranjang",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -372,7 +418,10 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                                     .offset(x = 6.dp, y = (-4).dp)
                                     .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
                                     Text(
                                         text = "$totalCartItems",
                                         style = MaterialTheme.typography.labelSmall,
@@ -432,6 +481,24 @@ fun PosSalesScreen(viewModel: PosViewModel) {
                 showScanner = false
                 viewModel.scanBarcodeForSale(code)
             }
+        )
+    }
+
+    if (showProductPicker) {
+        ProductPickerDialog(
+            products = products.filter { it.isActive },
+            categories = categories,
+            cart = cart,
+            posLayoutMode = settings.posLayoutMode,
+            compactMode = settings.compactMode,
+            resolvePrice = { viewModel.resolveUnitPrice(it, selectedPriceLevelId) },
+            onAddProduct = { viewModel.addToCart(it) },
+            onDecreaseProduct = { product ->
+                val cur = cart.firstOrNull { it.product.id == product.id }?.qty ?: 0
+                if (cur > 0) viewModel.updateCartQty(product.id, cur - 1)
+            },
+            onEditCartItemQty = { qtyEditTarget = it },
+            onDismiss = { showProductPicker = false }
         )
     }
 

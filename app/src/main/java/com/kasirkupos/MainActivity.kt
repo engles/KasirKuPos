@@ -16,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -108,16 +107,6 @@ private fun KasirMainShell(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        drawerState.snapTo(DrawerValue.Closed)
-    }
-
-    LaunchedEffect(currentScreen) {
-        if (drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed) {
-            drawerState.snapTo(DrawerValue.Closed)
-        }
-    }
-
     BackHandler(enabled = drawerState.isOpen || currentScreen != AppScreen.PENJUALAN) {
         if (drawerState.isOpen) {
             scope.launch { drawerState.close() }
@@ -137,21 +126,10 @@ private fun KasirMainShell(
         }
     }
 
-    val isDrawerVisiblyClosed = drawerState.currentValue == DrawerValue.Closed &&
-        drawerState.targetValue == DrawerValue.Closed &&
-        !drawerState.isAnimationRunning
-
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier
-                    .widthIn(max = 310.dp)
-                    .graphicsLayer {
-                        alpha = if (isDrawerVisiblyClosed) 0f else 1f
-                    }
-            ) {
+            ModalDrawerSheet(modifier = Modifier.widthIn(max = 310.dp)) {
                 // Store Identity Header
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -208,16 +186,8 @@ private fun KasirMainShell(
                                     icon = { Icon(iconForScreen(screen), contentDescription = null) },
                                     selected = currentScreen == screen,
                                     onClick = {
-                                        scope.launch {
-                                            try {
-                                                drawerState.close()
-                                            } finally {
-                                                if (drawerState.currentValue != DrawerValue.Closed) {
-                                                    drawerState.snapTo(DrawerValue.Closed)
-                                                }
-                                                currentScreen = screen
-                                            }
-                                        }
+                                        currentScreen = screen
+                                        scope.launch { drawerState.close() }
                                     },
                                     modifier = Modifier
                                         .height(46.dp)
@@ -237,14 +207,8 @@ private fun KasirMainShell(
                             selected = false,
                             onClick = {
                                 scope.launch {
-                                    try {
-                                        drawerState.close()
-                                    } finally {
-                                        if (drawerState.currentValue != DrawerValue.Closed) {
-                                            drawerState.snapTo(DrawerValue.Closed)
-                                        }
-                                        viewModel.logout()
-                                    }
+                                    drawerState.close()
+                                    viewModel.logout()
                                 }
                             },
                             modifier = Modifier
