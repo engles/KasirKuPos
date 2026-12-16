@@ -263,4 +263,26 @@ class ExampleUnitTest {
     assertTrue(emptySnapshot.returns.isEmpty())
     assertEquals(null, emptySnapshot.storeSettings)
   }
+
+  @Test
+  fun concurrentQueueResolution_avoidsDuplicateQueueNumbersOnCollision() {
+    val used = setOf("A-005", "A-006")
+    val (resolvedCollision, nextCounter) = com.kasirkupos.data.repository.PosRepository.resolveCollisionFreeQueueLabel(
+      candidateQueue = "A-006",
+      usedLabelsUpper = used,
+      currentCounter = 6,
+      queuePrefix = "A"
+    )
+    assertEquals("A-007", resolvedCollision)
+    assertEquals(7, nextCounter)
+
+    val (keptUnique, advancedCounter) = com.kasirkupos.data.repository.PosRepository.resolveCollisionFreeQueueLabel(
+      candidateQueue = "A-008",
+      usedLabelsUpper = used,
+      currentCounter = 6,
+      queuePrefix = "A"
+    )
+    assertEquals("A-008", keptUnique)
+    assertEquals(8, advancedCounter)
+  }
 }

@@ -96,6 +96,7 @@ object LanSyncManager {
     private const val KEY_LAST_SYNC_AT = "last_sync_at"
     private const val KEY_LAST_SYNC_NOTE = "last_sync_note"
     private const val KEY_SKIP_NEXT_AUTO_PULL = "skip_next_lan_auto_pull"
+    private const val KEY_PENDING_SALE_INVOICES = "pending_lan_sale_invoices"
 
     private const val TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val REQUIRED_TABLES = setOf("products", "sales", "cashboxes", "operators", "store_settings")
@@ -105,6 +106,14 @@ object LanSyncManager {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(35, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val fastQueueClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .readTimeout(2000, TimeUnit.MILLISECONDS)
+            .writeTimeout(1500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -193,6 +202,41 @@ object LanSyncManager {
             prefs.edit().putBoolean(KEY_SKIP_NEXT_AUTO_PULL, false).apply()
         }
         return shouldSkip
+    }
+
+    fun enqueuePendingSaleInvoice(context: Context, invoiceNo: String) {
+        val clean = invoiceNo.trim()
+        if (clean.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = getPendingSaleInvoices(context).toMutableList()
+        if (clean !in existing) {
+            existing.add(clean)
+            prefs.edit().putString(KEY_PENDING_SALE_INVOICES, JSONArray(existing).toString()).apply()
+        }
+    }
+
+    fun getPendingSaleInvoices(context: Context): List<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_PENDING_SALE_INVOICES, "")?.trim().orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun removePendingSaleInvoices(context: Context, invoiceNos: Collection<String>) {
+        if (invoiceNos.isEmpty()) return
+        val toRemove = invoiceNos.map { it.trim() }.toSet()
+        val remaining = getPendingSaleInvoices(context).filterNot { it in toRemove }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PENDING_SALE_INVOICES, JSONArray(remaining).toString())
+            .apply()
     }
 
     fun isValidPort(port: Int): Boolean = port in 1024..65535
@@ -413,6 +457,32 @@ object LanSyncManager {
         }
     }
 
+    suspend fun requestNextQueueNumber(config: LanSyncConfig): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = config.lanToken.trim()
+            require(token.isNotBlank()) { "Token Keamanan LAN wajib diisi" }
+            val baseUrl = normalizeAndValidateLanUrl(config.clientTargetUrl).getOrThrow().toString().trimEnd('/')
+
+            val req = Request.Builder()
+                .url("$baseUrl/api/lan/next-queue")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            fastQueueClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        ?.ifBlank { null } ?: "HTTP ${resp.code}"
+                    throw IllegalStateException("Gagal mengambil antrian dari Server ($errMsg)")
+                }
+                val q = JSONObject(raw).optString("queueNumber", "").trim()
+                require(q.isNotBlank()) { "Nomor antrian dari Server kosong" }
+                q
+            }
+        }
+    }
+
     suspend fun pullAndRestoreDatabaseFromServer(
         context: Context,
         config: LanSyncConfig
@@ -540,7 +610,8 @@ object LanSyncManager {
                 val json = JSONObject(raw)
                 LanSalesImportResult(
                     importedCount = json.optInt("importedCount", 0),
-                    alreadySyncedCount = json.optInt("alreadySyncedCount", 0)
+                    alreadySyncedCount = json.optInt("alreadySyncedCount", 0),
+                    revision = json.optLong("revision", 0L)
                 )
             }
         }

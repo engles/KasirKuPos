@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -27,12 +28,14 @@ data class PurchaseLineRequest(
 
 data class LanSalesImportResult(
     val importedCount: Int,
-    val alreadySyncedCount: Int
+    val alreadySyncedCount: Int,
+    val revision: Long = 0L
 )
 
 class PosRepository(private val db: AppDatabase) {
     private val dao = db.posDao()
     private val seedMutex = Mutex()
+    private val queueMutex = Mutex()
 
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     val priceLevels: Flow<List<PriceLevelEntity>> = dao.observePriceLevels()
@@ -200,6 +203,53 @@ class PosRepository(private val db: AppDatabase) {
         }
     }
 
+    private fun dayBoundsFor(timestampMs: Long): Pair<Long, Long> {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = timestampMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val start = cal.timeInMillis
+        cal.add(Calendar.DAY_OF_MONTH, 1)
+        return start to cal.timeInMillis
+    }
+
+    private fun parseQueueNumSuffix(label: String): Int? {
+        val digits = label.substringAfterLast('-', label).filter { it.isDigit() }
+        return digits.toIntOrNull()
+    }
+
+    private fun formatQueueLabel(prefix: String, num: Int): String {
+        val p = prefix.ifBlank { "A" }.trim()
+        return "$p-${num.toString().padStart(3, '0')}"
+    }
+
+    suspend fun reserveNextQueueNumber(): String = queueMutex.withLock {
+        db.withTransaction {
+            val settings = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val (dayStart, dayEnd) = dayBoundsFor(System.currentTimeMillis())
+            val usedLabels = dao.getSalesInRange(dayStart, dayEnd)
+                .map { it.queueNumber.trim().uppercase(Locale.US) }
+                .toSet()
+
+            var nextQueueNum = if (settings.autoResetQueueDaily && settings.lastQueueDate != today) {
+                1
+            } else {
+                settings.currentQueueNumber + 1
+            }
+            var queueLabel = formatQueueLabel(settings.queuePrefix, nextQueueNum)
+            while (queueLabel.uppercase(Locale.US) in usedLabels) {
+                nextQueueNum++
+                queueLabel = formatQueueLabel(settings.queuePrefix, nextQueueNum)
+            }
+            dao.insertStoreSettings(settings.copy(lastQueueDate = today, currentQueueNumber = nextQueueNum))
+            queueLabel
+        }
+    }
+
     // Sale Checkout with Auto-Incrementing Daily Queue Number
     suspend fun processSale(
         lines: List<CartLineRequest>,
@@ -211,14 +261,41 @@ class PosRepository(private val db: AppDatabase) {
         cashboxId: Long,
         paidAmount: Long,
         operatorName: String,
-        notes: String
-    ): SaleEntity = db.withTransaction {
-        val settings = dao.getStoreSettings() ?: StoreSettingsEntity()
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val nextQueueNum = if (settings.autoResetQueueDaily && settings.lastQueueDate != today) 1 else settings.currentQueueNumber + 1
-        val queueLabel = "${settings.queuePrefix.ifBlank { "A" }}-${nextQueueNum.toString().padStart(3, '0')}"
+        notes: String,
+        overrideQueueNumber: String? = null
+    ): SaleEntity = queueMutex.withLock {
+        db.withTransaction {
+            val settings = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val nowMs = System.currentTimeMillis()
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))
+            val (dayStart, dayEnd) = dayBoundsFor(nowMs)
+            val usedLabels = dao.getSalesInRange(dayStart, dayEnd)
+                .map { it.queueNumber.trim().uppercase(Locale.US) }
+                .toSet()
 
-        dao.insertStoreSettings(settings.copy(lastQueueDate = today, currentQueueNumber = nextQueueNum))
+            val preAssigned = overrideQueueNumber?.trim().orEmpty()
+            val queueLabel = if (preAssigned.isNotBlank() && preAssigned.uppercase(Locale.US) !in usedLabels) {
+                val suffix = parseQueueNumSuffix(preAssigned)
+                if (suffix != null && settings.lastQueueDate == today && suffix > settings.currentQueueNumber) {
+                    dao.insertStoreSettings(settings.copy(lastQueueDate = today, currentQueueNumber = suffix))
+                } else if (settings.lastQueueDate != today) {
+                    dao.insertStoreSettings(settings.copy(lastQueueDate = today, currentQueueNumber = suffix ?: 1))
+                }
+                preAssigned
+            } else {
+                var nextQueueNum = if (settings.autoResetQueueDaily && settings.lastQueueDate != today) {
+                    1
+                } else {
+                    settings.currentQueueNumber + 1
+                }
+                var label = formatQueueLabel(settings.queuePrefix, nextQueueNum)
+                while (label.uppercase(Locale.US) in usedLabels) {
+                    nextQueueNum++
+                    label = formatQueueLabel(settings.queuePrefix, nextQueueNum)
+                }
+                dao.insertStoreSettings(settings.copy(lastQueueDate = today, currentQueueNumber = nextQueueNum))
+                label
+            }
 
         val subtotal = lines.sumOf { it.unitPrice * it.qty }
         val totalQty = lines.sumOf { it.qty }
@@ -337,6 +414,7 @@ class PosRepository(private val db: AppDatabase) {
         }
 
         sale.copy(id = saleId)
+        }
     }
 
     // Sale Return
@@ -849,91 +927,133 @@ class PosRepository(private val db: AppDatabase) {
 
     suspend fun importSyncedSalesFromLan(
         incoming: List<Pair<SaleEntity, List<SaleItemEntity>>>
-    ): LanSalesImportResult = db.withTransaction {
-        var imported = 0
-        var alreadySynced = 0
+    ): LanSalesImportResult = queueMutex.withLock {
+        db.withTransaction {
+            var imported = 0
+            var alreadySynced = 0
+            val settingsStart = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            var currentSettings = settingsStart
 
-        for ((rawSale, rawItems) in incoming) {
-            val invoice = rawSale.invoiceNo.trim()
-            if (invoice.isBlank()) continue
-            if (dao.getSaleByInvoiceNo(invoice) != null) {
-                alreadySynced++
-                continue
-            }
+            for ((rawSale, rawItems) in incoming) {
+                val invoice = rawSale.invoiceNo.trim()
+                if (invoice.isBlank()) continue
+                if (dao.getSaleByInvoiceNo(invoice) != null) {
+                    alreadySynced++
+                    continue
+                }
 
-            val insertedSaleId = dao.insertSale(rawSale.copy(id = 0L, invoiceNo = invoice))
-            val mappedItems = rawItems.map { item ->
-                val matchedProduct = if (item.barcode.isNotBlank()) {
-                    dao.getProductByBarcode(item.barcode) ?: dao.getProductById(item.productId)
+                // Resolve collision-free queueNumber on the same calendar day
+                val (dayStart, dayEnd) = dayBoundsFor(rawSale.timestamp)
+                val usedToday = dao.getSalesInRange(dayStart, dayEnd)
+                    .map { it.queueNumber.trim().uppercase(Locale.US) }
+                    .toHashSet()
+                val saleDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(rawSale.timestamp))
+                val candidateQueue = rawSale.queueNumber.trim()
+                val resolvedQueue = if (candidateQueue.isNotBlank() && candidateQueue.uppercase(Locale.US) !in usedToday) {
+                    val suffix = parseQueueNumSuffix(candidateQueue)
+                    if (saleDateStr == todayStr && suffix != null && suffix > currentSettings.currentQueueNumber) {
+                        currentSettings = currentSettings.copy(lastQueueDate = todayStr, currentQueueNumber = suffix)
+                        dao.insertStoreSettings(currentSettings)
+                    }
+                    candidateQueue
                 } else {
-                    dao.getProductById(item.productId)
+                    val baseNum = if (saleDateStr == todayStr) {
+                        if (currentSettings.autoResetQueueDaily && currentSettings.lastQueueDate != todayStr) 1
+                        else currentSettings.currentQueueNumber + 1
+                    } else {
+                        usedToday.size + 1
+                    }
+                    var nextNum = baseNum
+                    var label = formatQueueLabel(currentSettings.queuePrefix, nextNum)
+                    while (label.uppercase(Locale.US) in usedToday) {
+                        nextNum++
+                        label = formatQueueLabel(currentSettings.queuePrefix, nextNum)
+                    }
+                    if (saleDateStr == todayStr) {
+                        currentSettings = currentSettings.copy(lastQueueDate = todayStr, currentQueueNumber = nextNum)
+                        dao.insertStoreSettings(currentSettings)
+                    }
+                    label
                 }
-                val resolvedProductId = matchedProduct?.id ?: item.productId
-                if (matchedProduct != null && item.qty > 0) {
-                    val newStock = (matchedProduct.stock - item.qty).coerceAtLeast(0)
-                    dao.updateProduct(matchedProduct.copy(stock = newStock))
-                    dao.insertStockMovement(
-                        StockMovementEntity(
-                            productId = matchedProduct.id,
-                            productName = matchedProduct.name,
-                            type = "SALE",
-                            qtyChange = -item.qty,
-                            stockAfter = newStock,
-                            note = "Sync LAN $invoice (${rawSale.operatorName})",
-                            timestamp = rawSale.timestamp
-                        )
-                    )
-                }
-                item.copy(id = 0L, saleId = insertedSaleId, productId = resolvedProductId)
-            }
-            if (mappedItems.isNotEmpty()) {
-                dao.insertSaleItems(mappedItems)
-            }
 
-            val appliedCash = (rawSale.paidAmount - rawSale.changeAmount).coerceIn(0L, rawSale.total)
-            if (appliedCash > 0L) {
-                val box = dao.getCashboxById(rawSale.cashboxId) ?: dao.getAllCashboxes().firstOrNull()
-                if (box != null) {
-                    dao.updateCashbox(box.copy(balance = box.balance + appliedCash))
-                    dao.insertCashFlow(
-                        CashFlowEntity(
-                            cashboxId = box.id,
-                            cashboxName = box.name,
-                            type = "IN",
-                            category = "PENJUALAN",
-                            amount = appliedCash,
-                            description = "Sync LAN $invoice - ${rawSale.customerName}",
-                            referenceNo = invoice,
-                            operatorName = rawSale.operatorName,
-                            timestamp = rawSale.timestamp
-                        )
-                    )
-                }
-            }
-
-            if (appliedCash < rawSale.total) {
-                val due = rawSale.timestamp + 7L * 24L * 60L * 60L * 1000L
-                dao.insertDebtReceivable(
-                    DebtReceivableEntity(
-                        type = "PIUTANG",
-                        partnerId = rawSale.customerId,
-                        partnerName = rawSale.customerName,
-                        partnerPhone = rawSale.customerPhone,
-                        refInvoiceNo = invoice,
-                        totalAmount = rawSale.total,
-                        paidAmount = appliedCash,
-                        dueDate = due,
-                        status = if (appliedCash > 0L) "CICILAN" else "BELUM_LUNAS",
-                        notes = "Sync LAN Tempo $invoice",
-                        timestamp = rawSale.timestamp
-                    )
+                val insertedSaleId = dao.insertSale(
+                    rawSale.copy(id = 0L, invoiceNo = invoice, queueNumber = resolvedQueue)
                 )
+                val mappedItems = rawItems.map { item ->
+                    val byId = if (item.productId > 0L) dao.getProductById(item.productId) else null
+                    val matchedProduct = when {
+                        byId != null && (item.barcode.isBlank() || byId.barcode.equals(item.barcode, ignoreCase = true) || byId.name.equals(item.productName, ignoreCase = true)) -> byId
+                        item.barcode.isNotBlank() -> dao.getProductByBarcode(item.barcode) ?: byId
+                        else -> byId
+                    }
+                    val resolvedProductId = matchedProduct?.id ?: item.productId
+                    if (matchedProduct != null && item.qty > 0) {
+                        val newStock = (matchedProduct.stock - item.qty).coerceAtLeast(0)
+                        dao.updateProduct(matchedProduct.copy(stock = newStock))
+                        dao.insertStockMovement(
+                            StockMovementEntity(
+                                productId = matchedProduct.id,
+                                productName = matchedProduct.name,
+                                type = "SALE",
+                                qtyChange = -item.qty,
+                                stockAfter = newStock,
+                                note = "Sync LAN $invoice (Antrian $resolvedQueue • ${rawSale.operatorName})",
+                                timestamp = rawSale.timestamp
+                            )
+                        )
+                    }
+                    item.copy(id = 0L, saleId = insertedSaleId, productId = resolvedProductId)
+                }
+                if (mappedItems.isNotEmpty()) {
+                    dao.insertSaleItems(mappedItems)
+                }
+
+                val appliedCash = (rawSale.paidAmount - rawSale.changeAmount).coerceIn(0L, rawSale.total)
+                if (appliedCash > 0L) {
+                    val box = dao.getCashboxById(rawSale.cashboxId) ?: dao.getAllCashboxes().firstOrNull()
+                    if (box != null) {
+                        dao.updateCashbox(box.copy(balance = box.balance + appliedCash))
+                        dao.insertCashFlow(
+                            CashFlowEntity(
+                                cashboxId = box.id,
+                                cashboxName = box.name,
+                                type = "IN",
+                                category = "PENJUALAN",
+                                amount = appliedCash,
+                                description = "Sync LAN $invoice - ${rawSale.customerName}",
+                                referenceNo = invoice,
+                                operatorName = rawSale.operatorName,
+                                timestamp = rawSale.timestamp
+                            )
+                        )
+                    }
+                }
+
+                if (appliedCash < rawSale.total) {
+                    val due = rawSale.timestamp + 7L * 24L * 60L * 60L * 1000L
+                    dao.insertDebtReceivable(
+                        DebtReceivableEntity(
+                            type = "PIUTANG",
+                            partnerId = rawSale.customerId,
+                            partnerName = rawSale.customerName,
+                            partnerPhone = rawSale.customerPhone,
+                            refInvoiceNo = invoice,
+                            totalAmount = rawSale.total,
+                            paidAmount = appliedCash,
+                            dueDate = due,
+                            status = if (appliedCash > 0L) "CICILAN" else "BELUM_LUNAS",
+                            notes = "Sync LAN Tempo $invoice",
+                            timestamp = rawSale.timestamp
+                        )
+                    )
+                }
+
+                imported++
             }
 
-            imported++
+            LanSalesImportResult(importedCount = imported, alreadySyncedCount = alreadySynced)
         }
-
-        LanSalesImportResult(importedCount = imported, alreadySyncedCount = alreadySynced)
     }
 
     suspend fun getAllSalesWithItems(): List<Pair<SaleEntity, List<SaleItemEntity>>> {
@@ -1090,7 +1210,25 @@ class PosRepository(private val db: AppDatabase) {
             for (sale in snapshot.sales) {
                 val existing = dao.getSaleByInvoiceNo(sale.invoiceNo)
                 if (existing == null) {
-                    val newSaleId = dao.insertSale(sale.copy(id = 0L))
+                    val (dayStart, dayEnd) = dayBoundsFor(sale.timestamp)
+                    val usedToday = dao.getSalesInRange(dayStart, dayEnd)
+                        .map { it.queueNumber.trim().uppercase(Locale.US) }
+                        .toSet()
+                    val candidateQueue = sale.queueNumber.trim()
+                    val settingsNow = dao.getStoreSettings() ?: StoreSettingsEntity()
+                    val resolvedQueue = if (candidateQueue.isNotBlank() && candidateQueue.uppercase(Locale.US) !in usedToday) {
+                        candidateQueue
+                    } else {
+                        var nextNum = settingsNow.currentQueueNumber + 1
+                        var label = formatQueueLabel(settingsNow.queuePrefix, nextNum)
+                        while (label.uppercase(Locale.US) in usedToday) {
+                            nextNum++
+                            label = formatQueueLabel(settingsNow.queuePrefix, nextNum)
+                        }
+                        dao.insertStoreSettings(settingsNow.copy(currentQueueNumber = nextNum))
+                        label
+                    }
+                    val newSaleId = dao.insertSale(sale.copy(id = 0L, queueNumber = resolvedQueue))
                     val items = itemsBySaleId[sale.id].orEmpty().map { it.copy(id = 0L, saleId = newSaleId) }
                     if (items.isNotEmpty()) dao.insertSaleItems(items)
                 } else if (existing.status != sale.status) {
@@ -1119,9 +1257,19 @@ class PosRepository(private val db: AppDatabase) {
         if ("store_settings" in changedTables && snapshot.storeSettings != null) {
             val local = dao.getStoreSettings() ?: StoreSettingsEntity()
             val incoming = snapshot.storeSettings
+            val preservedQueueNum = if (local.lastQueueDate == incoming.lastQueueDate) {
+                maxOf(local.currentQueueNumber, incoming.currentQueueNumber)
+            } else if (local.lastQueueDate > incoming.lastQueueDate) {
+                local.currentQueueNumber
+            } else {
+                incoming.currentQueueNumber
+            }
+            val preservedQueueDate = maxOf(local.lastQueueDate, incoming.lastQueueDate)
             dao.insertStoreSettings(
                 incoming.copy(
                     id = 1,
+                    currentQueueNumber = preservedQueueNum,
+                    lastQueueDate = preservedQueueDate,
                     currentOperatorId = local.currentOperatorId,
                     storeLogoPath = local.storeLogoPath,
                     receiptLogoPath = local.receiptLogoPath,
@@ -1135,6 +1283,36 @@ class PosRepository(private val db: AppDatabase) {
                     compactMode = local.compactMode
                 )
             )
+        }
+    }
+
+    companion object {
+        fun formatQueueLabelStatic(prefix: String, num: Int): String {
+            val p = prefix.ifBlank { "A" }.trim()
+            return "$p-${num.toString().padStart(3, '0')}"
+        }
+
+        fun resolveCollisionFreeQueueLabel(
+            candidateQueue: String,
+            usedLabelsUpper: Set<String>,
+            currentCounter: Int,
+            queuePrefix: String = "A"
+        ): Pair<String, Int> {
+            val cleanCandidate = candidateQueue.trim()
+            if (cleanCandidate.isNotBlank() && cleanCandidate.uppercase(Locale.US) !in usedLabelsUpper) {
+                val suffix = cleanCandidate.substringAfterLast('-', cleanCandidate)
+                    .filter { it.isDigit() }
+                    .toIntOrNull()
+                val nextCounter = if (suffix != null) maxOf(currentCounter, suffix) else currentCounter
+                return cleanCandidate to nextCounter
+            }
+            var nextNum = currentCounter + 1
+            var label = formatQueueLabelStatic(queuePrefix, nextNum)
+            while (label.uppercase(Locale.US) in usedLabelsUpper) {
+                nextNum++
+                label = formatQueueLabelStatic(queuePrefix, nextNum)
+            }
+            return label to nextNum
         }
     }
 }

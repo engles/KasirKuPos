@@ -172,6 +172,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private var suppressAutoUpload: Boolean = true
     @Volatile
     private var suppressObserverUntilMs: Long = 0L
+    @Volatile
+    private var suppressLanTableSyncUntilMs: Long = 0L
+    private val checkoutMutex = Mutex()
 
     private val dbInvalidationObserver = object : InvalidationTracker.Observer(
         "categories", "price_levels", "product_prices", "products",
@@ -182,10 +185,12 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         override fun onInvalidated(tables: Set<String>) {
             val now = System.currentTimeMillis()
             if (!suppressAutoUpload && now >= suppressObserverUntilMs && _isInitialized.value) {
-                synchronized(pendingLanTablesLock) {
-                    pendingLanTables.addAll(tables)
+                if (now >= suppressLanTableSyncUntilMs) {
+                    synchronized(pendingLanTablesLock) {
+                        pendingLanTables.addAll(tables)
+                    }
+                    lanChangeSignals.tryEmit(Unit)
                 }
-                lanChangeSignals.tryEmit(Unit)
                 autoUploadSignals.tryEmit(Unit)
             }
         }
@@ -364,74 +369,87 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         paidAmount: Long,
         notes: String
     ) {
-        val currentCart = _cart.value
-        if (currentCart.isEmpty()) {
-            emitMessage("Keranjang masih kosong")
-            return
-        }
         viewModelScope.launch {
-            val customer = customers.value.firstOrNull { it.id == _selectedCustomerId.value }
-            val priceLevelName = priceLevels.value.firstOrNull { it.id == _selectedPriceLevelId.value }?.name ?: "Umum"
-            val pkg = discountPackages.value.firstOrNull { it.id == _selectedDiscountPkgId.value }
-            val opName = currentOperator.value?.name ?: "Kasir"
+            checkoutMutex.withLock {
+                val currentCart = _cart.value
+                if (currentCart.isEmpty()) {
+                    emitMessage("Keranjang masih kosong")
+                    return@withLock
+                }
+                val customer = customers.value.firstOrNull { it.id == _selectedCustomerId.value }
+                val priceLevelName = priceLevels.value.firstOrNull { it.id == _selectedPriceLevelId.value }?.name ?: "Umum"
+                val pkg = discountPackages.value.firstOrNull { it.id == _selectedDiscountPkgId.value }
+                val opName = currentOperator.value?.name ?: "Kasir"
+                val lanCfg = _lanSyncState.value.config
+                val shouldClientLanSync = lanCfg.role == LanDeviceRole.CLIENT &&
+                    (lanCfg.autoSyncAllMenusRealtime || lanCfg.autoSendSalesToServer) &&
+                    LanSyncManager.hasValidClientCredentials(lanCfg)
 
-            val savedSale = repo.processSale(
-                lines = currentCart.map { CartLineRequest(it.product, it.qty, it.unitPrice) },
-                customer = customer,
-                priceLevelName = priceLevelName,
-                discountPackage = pkg,
-                manualDiscount = _manualDiscount.value,
-                paymentMethod = paymentMethod,
-                cashboxId = cashboxId,
-                paidAmount = paidAmount,
-                operatorName = opName,
-                notes = notes
-            )
-            val savedItems = currentCart.map {
-                SaleItemEntity(
-                    saleId = savedSale.id,
-                    productId = it.product.id,
-                    productName = it.product.name,
-                    barcode = it.product.barcode,
-                    qty = it.qty,
-                    unitPrice = it.unitPrice,
-                    costPrice = it.product.buyPrice,
-                    subtotal = it.subtotal
-                )
-            }
-            clearCart()
-            _receiptPreview.value = ReceiptPreviewState(savedSale, savedItems)
+                val reservedQueue = if (shouldClientLanSync) {
+                    LanSyncManager.requestNextQueueNumber(lanCfg).getOrNull()
+                } else {
+                    null
+                }
 
-            if (storeSettings.value.autoPrintReceipt && storeSettings.value.printerAddress.isNotBlank()) {
-                printReceipt(savedSale, savedItems)
-            }
-
-            val lanCfg = _lanSyncState.value.config
-            if (lanCfg.role == LanDeviceRole.CLIENT &&
-                !lanCfg.autoSyncAllMenusRealtime &&
-                lanCfg.autoSendSalesToServer &&
-                LanSyncManager.hasValidClientCredentials(lanCfg)
-            ) {
-                viewModelScope.launch {
-                    LanSyncManager.pushSalesToServer(lanCfg, listOf(savedSale to savedItems))
-                        .onSuccess { res ->
-                            val note = "Auto-kirim ${savedSale.invoiceNo} (${res.importedCount} baru)"
-                            val updated = LanSyncManager.saveConfig(
-                                getApplication(),
-                                lanCfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+                if (shouldClientLanSync) {
+                    suppressLanTableSyncUntilMs = Long.MAX_VALUE
+                }
+                val savedSale = try {
+                    repo.processSale(
+                        lines = currentCart.map { CartLineRequest(it.product, it.qty, it.unitPrice) },
+                        customer = customer,
+                        priceLevelName = priceLevelName,
+                        discountPackage = pkg,
+                        manualDiscount = _manualDiscount.value,
+                        paymentMethod = paymentMethod,
+                        cashboxId = cashboxId,
+                        paidAmount = paidAmount,
+                        operatorName = opName,
+                        notes = notes,
+                        overrideQueueNumber = reservedQueue
+                    )
+                } finally {
+                    if (shouldClientLanSync) {
+                        synchronized(pendingLanTablesLock) {
+                            pendingLanTables.removeAll(
+                                setOf("products", "stock_movements", "sales", "sale_items", "cashboxes", "cash_flows", "debts_receivables", "store_settings")
                             )
-                            _lanSyncState.update {
-                                it.copy(config = updated, statusMessage = note, isError = false)
+                        }
+                        suppressLanTableSyncUntilMs = System.currentTimeMillis() + 1500L
+                    }
+                }
+
+                val savedItems = currentCart.map {
+                    SaleItemEntity(
+                        saleId = savedSale.id,
+                        productId = it.product.id,
+                        productName = it.product.name,
+                        barcode = it.product.barcode,
+                        qty = it.qty,
+                        unitPrice = it.unitPrice,
+                        costPrice = it.product.buyPrice,
+                        subtotal = it.subtotal
+                    )
+                }
+                clearCart()
+                _receiptPreview.value = ReceiptPreviewState(savedSale, savedItems)
+
+                if (storeSettings.value.autoPrintReceipt && storeSettings.value.printerAddress.isNotBlank()) {
+                    printReceipt(savedSale, savedItems)
+                }
+
+                if (shouldClientLanSync) {
+                    val ctx = getApplication<Application>()
+                    LanSyncManager.enqueuePendingSaleInvoice(ctx, savedSale.invoiceNo)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        syncMutex.withLock {
+                            val activeCfg = _lanSyncState.value.config
+                            val flushed = flushPendingClientSalesLocked(activeCfg)
+                            if (flushed && activeCfg.autoSyncAllMenusRealtime) {
+                                applyFullStateFromServerLocked(activeCfg)
                             }
                         }
-                        .onFailure { err ->
-                            _lanSyncState.update {
-                                it.copy(
-                                    statusMessage = "Auto-kirim LAN tertunda: ${err.message ?: "Server offline"}",
-                                    isError = true
-                                )
-                            }
-                        }
+                    }
                 }
             }
         }
@@ -1025,6 +1043,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                     suppressAutoUpload = false
                 }
             },
+            onAllocateQueueNumber = { repo.reserveNextQueueNumber() },
             onImportSales = { incoming ->
                 suppressAutoUpload = true
                 try {
@@ -1381,37 +1400,94 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun flushPendingClientSalesLocked(cfg: LanSyncConfig): Boolean {
+        val ctx = getApplication<Application>()
+        val pendingInvoices = LanSyncManager.getPendingSaleInvoices(ctx)
+        if (pendingInvoices.isEmpty()) return true
+
+        val pendingSet = pendingInvoices.toSet()
+        val allSales = repo.getAllSalesWithItems()
+        val toPush = allSales.filter { it.first.invoiceNo in pendingSet }
+        if (toPush.isEmpty()) {
+            LanSyncManager.removePendingSaleInvoices(ctx, pendingInvoices)
+            return true
+        }
+
+        val res = LanSyncManager.pushSalesToServer(cfg, toPush)
+        return res.fold(
+            onSuccess = { importRes ->
+                LanSyncManager.removePendingSaleInvoices(ctx, toPush.map { it.first.invoiceNo })
+                val note = "Auto-kirim ${toPush.size} transaksi ke Server (${importRes.importedCount} baru)"
+                val updated = LanSyncManager.saveConfig(
+                    ctx,
+                    cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+                )
+                _lanSyncState.update {
+                    it.copy(
+                        config = updated,
+                        isRealtimeConnected = true,
+                        serverRevision = if (importRes.revision > 0L) importRes.revision else it.serverRevision,
+                        statusMessage = note,
+                        isError = false
+                    )
+                }
+                true
+            },
+            onFailure = { err ->
+                _lanSyncState.update {
+                    it.copy(
+                        isRealtimeConnected = false,
+                        statusMessage = "Auto-kirim transaksi tertunda: ${err.message ?: "Server offline"}",
+                        isError = true
+                    )
+                }
+                false
+            }
+        )
+    }
+
+    private suspend fun applyFullStateFromServerLocked(cfg: LanSyncConfig): Boolean {
+        val res = LanSyncManager.fetchFullLanState(cfg)
+        if (res.isFailure) {
+            _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+            return false
+        }
+        val (rev, snapshot) = res.getOrThrow()
+        suppressAutoUpload = true
+        suppressLanTableSyncUntilMs = Long.MAX_VALUE
+        try {
+            repo.applyFullLanStateFromServer(snapshot)
+        } finally {
+            val guardUntil = System.currentTimeMillis() + 700L
+            suppressObserverUntilMs = guardUntil
+            suppressLanTableSyncUntilMs = guardUntil
+            suppressAutoUpload = false
+        }
+        lastKnownServerRevision = rev
+        val note = "Sync real-time semua menu (Rev #$rev)"
+        val updatedCfg = LanSyncManager.saveConfig(
+            getApplication(),
+            cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+        )
+        _lanSyncState.update {
+            it.copy(
+                config = updatedCfg,
+                isRealtimeConnected = true,
+                serverRevision = rev,
+                statusMessage = note,
+                isError = false
+            )
+        }
+        return true
+    }
+
     private suspend fun pullLatestStateFromServerRealtime(cfg: LanSyncConfig): Boolean {
         return syncMutex.withLock {
-            val res = LanSyncManager.fetchFullLanState(cfg)
-            if (res.isFailure) {
-                _lanSyncState.update { it.copy(isRealtimeConnected = false) }
+            val flushed = flushPendingClientSalesLocked(cfg)
+            if (!flushed) {
                 return@withLock false
             }
-            val (rev, snapshot) = res.getOrThrow()
-            suppressAutoUpload = true
-            try {
-                repo.applyFullLanStateFromServer(snapshot)
-            } finally {
-                suppressObserverUntilMs = System.currentTimeMillis() + 700L
-                suppressAutoUpload = false
-            }
-            lastKnownServerRevision = rev
-            val note = "Sync real-time semua menu (Rev #$rev)"
-            val updatedCfg = LanSyncManager.saveConfig(
-                getApplication(),
-                cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
-            )
-            _lanSyncState.update {
-                it.copy(
-                    config = updatedCfg,
-                    isRealtimeConnected = true,
-                    serverRevision = rev,
-                    statusMessage = note,
-                    isError = false
-                )
-            }
-            true
+            applyFullStateFromServerLocked(cfg)
         }
     }
 
@@ -1435,6 +1511,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             LanSyncManager.hasValidClientCredentials(cfg)
         ) {
             syncMutex.withLock {
+                if (!flushPendingClientSalesLocked(cfg)) {
+                    return@withLock
+                }
                 val snapshot = repo.exportFullLanState()
                 LanSyncManager.pushTablesSyncToServer(cfg, tablesToPush, snapshot)
                     .onSuccess { newRev ->

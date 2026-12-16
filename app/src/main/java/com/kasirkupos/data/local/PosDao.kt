@@ -216,6 +216,9 @@ interface PosDao {
     @Query("SELECT * FROM sales WHERE invoiceNo = :invoiceNo LIMIT 1")
     suspend fun getSaleByInvoiceNo(invoiceNo: String): SaleEntity?
 
+    @Query("SELECT * FROM sales WHERE timestamp >= :dayStartMs AND timestamp < :dayEndMs ORDER BY id ASC")
+    suspend fun getSalesInRange(dayStartMs: Long, dayEndMs: Long): List<SaleEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSale(sale: SaleEntity): Long
 

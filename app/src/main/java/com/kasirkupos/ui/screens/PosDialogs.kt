@@ -600,3 +600,245 @@ internal fun CheckoutModalDialog(
         }
     }
 }
+
+@Composable
+internal fun CartReviewDialog(
+    cart: List<CartItemUi>,
+    storeName: String,
+    tagline: String,
+    operatorName: String,
+    customerName: String,
+    compact: Boolean,
+    onDecrease: (Long, Int) -> Unit,
+    onIncrease: (Long, Int) -> Unit,
+    onRemove: (Long) -> Unit,
+    onEditQty: (CartItemUi) -> Unit,
+    onClearCart: () -> Unit,
+    onCheckout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val totalItems = cart.sumOf { it.qty }
+    val subtotal = cart.sumOf { it.subtotal }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.84f)
+                .clip(RoundedCornerShape(22.dp)),
+            tonalElevation = 8.dp
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Keranjang Belanja ($totalItems item)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(14.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = ReceiptPaperBg,
+                        contentColor = ReceiptPaperInk,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ReceiptPaperBorder)
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("pos_shopping_list"),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            item(key = "cart_hdr") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        storeName.uppercase(),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = ReceiptPaperInk
+                                    )
+                                    if (tagline.isNotBlank()) {
+                                        Text(
+                                            tagline,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                            color = ReceiptPaperMutedInk
+                                        )
+                                    }
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+                                    ReceiptPaperRow("Kasir", operatorName)
+                                    ReceiptPaperRow("Pelanggan", customerName)
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
+                                }
+                            }
+
+                            items(cart, key = { it.product.id }) { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = if (compact) 2.dp else 4.dp)
+                                        .testTag("shopping_item_${item.product.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            item.product.name,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ReceiptPaperInk,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { onRemove(item.product.id) }) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Hapus ${item.product.name}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { onDecrease(item.product.id, item.qty - 1) }) {
+                                                Icon(
+                                                    Icons.Default.RemoveCircleOutline,
+                                                    contentDescription = "Kurangi jumlah",
+                                                    tint = ReceiptPaperInk,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                onClick = { onEditQty(item) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = ReceiptPaperDivider.copy(alpha = 0.35f),
+                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                                    Text(
+                                                        "${item.qty}",
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ReceiptPaperInk
+                                                    )
+                                                }
+                                            }
+                                            IconButton(onClick = { onIncrease(item.product.id, item.qty + 1) }) {
+                                                Icon(
+                                                    Icons.Default.AddCircleOutline,
+                                                    contentDescription = "Tambah jumlah",
+                                                    tint = ReceiptPaperInk,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Text(
+                                                "x ${formatRupiah(item.unitPrice)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                                color = ReceiptPaperMutedInk
+                                            )
+                                        }
+                                        Text(
+                                            formatRupiah(item.subtotal),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                            fontWeight = FontWeight.Bold,
+                                            color = ReceiptPaperInk
+                                        )
+                                    }
+                                    HorizontalDivider(color = ReceiptPaperDivider.copy(alpha = 0.55f))
+                                }
+                            }
+
+                            item(key = "cart_ftr") {
+                                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                    ReceiptPaperRow("Total Item", "$totalItems pcs")
+                                    Spacer(Modifier.height(4.dp))
+                                    ReceiptPaperRow("SUBTOTAL", formatRupiah(subtotal), bold = true)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onCheckout,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Payments, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Lanjut Bayar (${formatRupiah(subtotal)})")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Tambah Produk")
+                        }
+                        FilledTonalButton(
+                            onClick = onClearCart,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pos_clear_cart_btn")
+                        ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Kosongkan")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

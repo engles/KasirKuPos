@@ -33,6 +33,7 @@ class LanHttpServer(
     private val getStoreName: () -> String,
     private val onExportState: suspend () -> LanFullStateSnapshot,
     private val onApplyPartialSync: suspend (Set<String>, LanFullStateSnapshot) -> Unit,
+    private val onAllocateQueueNumber: suspend () -> String,
     private val onImportSales: suspend (List<Pair<SaleEntity, List<SaleItemEntity>>>) -> LanSalesImportResult,
     private val onDatabaseReplacedByClient: () -> Unit,
     private val onActivityLog: (String) -> Unit
@@ -151,6 +152,7 @@ class LanHttpServer(
                 method == "GET" && path == "/api/lan/ping" -> handlePing(output, remoteIp)
                 method == "GET" && path == "/api/lan/events" -> handleEvents(queryString, output)
                 method == "GET" && path == "/api/lan/state" -> handleExportState(output)
+                method == "POST" && path == "/api/lan/next-queue" -> handleAllocateQueueNumber(output, remoteIp)
                 method == "POST" && path == "/api/lan/sync-tables" -> handleSyncTables(input, headers, output, remoteIp)
                 method == "GET" && path == "/api/lan/db" -> handleDownloadDb(output, remoteIp)
                 method == "POST" && path == "/api/lan/db" -> handleUploadDb(input, headers, output, remoteIp)
@@ -231,6 +233,21 @@ class LanHttpServer(
             .put("revision", rev)
             .put("state", LanSyncSnapshotCodec.encodeFullState(snapshot))
         writeJsonResponse(output, 200, "OK", payload)
+    }
+
+    private suspend fun handleAllocateQueueNumber(output: OutputStream, remoteIp: String) {
+        val queueNumber = onAllocateQueueNumber()
+        val newRev = notifyLocalDataChanged()
+        onActivityLog("Antrian $queueNumber diberikan ke Client $remoteIp")
+        writeJsonResponse(
+            output,
+            200,
+            "OK",
+            JSONObject()
+                .put("ok", true)
+                .put("queueNumber", queueNumber)
+                .put("revision", newRev)
+        )
     }
 
     private suspend fun handleSyncTables(
