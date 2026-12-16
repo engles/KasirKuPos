@@ -71,7 +71,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: debug-latest
-          name: SawitNiaga Admin APK (Latest)
+          name: Kasirku POS APK (Latest)
           prerelease: true
           make_latest: "false"
           files: |
