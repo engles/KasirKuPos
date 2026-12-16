@@ -10,6 +10,12 @@ import com.kasirkupos.data.repository.PosRepository
 import com.kasirkupos.data.repository.PurchaseLineRequest
 import com.kasirkupos.util.BluetoothPrinterDevice
 import com.kasirkupos.util.BluetoothPrinterManager
+import com.kasirkupos.util.DiscoveredLanServer
+import com.kasirkupos.util.LanDeviceRole
+import com.kasirkupos.util.LanHttpServer
+import com.kasirkupos.util.LanServerPingSummary
+import com.kasirkupos.util.LanSyncConfig
+import com.kasirkupos.util.LanSyncManager
 import com.kasirkupos.util.LocalDatabaseSummary
 import com.kasirkupos.util.LocalSqliteBackupManager
 import com.kasirkupos.util.PythonAnywhereConfig
@@ -61,6 +67,19 @@ data class LocalBackupUiState(
     val statusMessage: String = "",
     val isError: Boolean = false,
     val pendingRestoreInfo: StagedSqliteRestoreInfo? = null
+)
+
+data class LanSyncUiState(
+    val config: LanSyncConfig = LanSyncConfig(),
+    val isServerRunning: Boolean = false,
+    val localIps: List<String> = emptyList(),
+    val serverLogs: List<String> = emptyList(),
+    val discoveredServers: List<DiscoveredLanServer> = emptyList(),
+    val isScanning: Boolean = false,
+    val isBusy: Boolean = false,
+    val statusMessage: String = "",
+    val isError: Boolean = false,
+    val pingSummary: LanServerPingSummary? = null
 )
 
 class PosViewModel(application: Application) : AndroidViewModel(application) {
@@ -128,6 +147,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _localBackupState = MutableStateFlow(LocalBackupUiState())
     val localBackupState: StateFlow<LocalBackupUiState> = _localBackupState.asStateFlow()
 
+    private val _lanSyncState = MutableStateFlow(LanSyncUiState())
+    val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
+
+    private var lanServer: LanHttpServer? = null
+
     private val _restartAppRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val restartAppRequired: SharedFlow<Unit> = _restartAppRequired.asSharedFlow()
 
@@ -154,7 +178,26 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             suppressAutoUpload = true
             repo.seedIfNeeded()
             loadInitialPythonAnywhereState()
+            loadInitialLanSyncState()
             val ctx = getApplication<Application>()
+
+            val skipLanPull = LanSyncManager.consumeSkipNextAutoPull(ctx)
+            val lanCfg = _lanSyncState.value.config
+            if (lanCfg.role == LanDeviceRole.SERVER && lanCfg.autoStartServer) {
+                startLanServerInternal(lanCfg, silent = true)
+            } else if (!skipLanPull &&
+                lanCfg.role == LanDeviceRole.CLIENT &&
+                lanCfg.autoPullFromServerOnStart &&
+                LanSyncManager.hasValidClientCredentials(lanCfg)
+            ) {
+                val pulled = runLanAutoPullOnStartup(lanCfg)
+                if (pulled) {
+                    _isInitialized.value = true
+                    _restartAppRequired.tryEmit(Unit)
+                    return@launch
+                }
+            }
+
             val skipRestore = PythonAnywhereSqliteManager.consumeSkipNextAutoRestore(ctx)
             val cfg = _pythonAnywhereState.value.config
             if (!skipRestore && cfg.autoRestoreOnStart && PythonAnywhereSqliteManager.hasValidSyncCredentials(cfg)) {
@@ -184,6 +227,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         runCatching { db.invalidationTracker.removeObserver(dbInvalidationObserver) }
+        runCatching { lanServer?.stop() }
     }
 
     fun emitMessage(msg: String) {
@@ -331,6 +375,34 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
             if (storeSettings.value.autoPrintReceipt && storeSettings.value.printerAddress.isNotBlank()) {
                 printReceipt(savedSale, savedItems)
+            }
+
+            val lanCfg = _lanSyncState.value.config
+            if (lanCfg.role == LanDeviceRole.CLIENT &&
+                lanCfg.autoSendSalesToServer &&
+                LanSyncManager.hasValidClientCredentials(lanCfg)
+            ) {
+                viewModelScope.launch {
+                    LanSyncManager.pushSalesToServer(lanCfg, listOf(savedSale to savedItems))
+                        .onSuccess { res ->
+                            val note = "Auto-kirim ${savedSale.invoiceNo} (${res.importedCount} baru)"
+                            val updated = LanSyncManager.saveConfig(
+                                getApplication(),
+                                lanCfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = note)
+                            )
+                            _lanSyncState.update {
+                                it.copy(config = updated, statusMessage = note, isError = false)
+                            }
+                        }
+                        .onFailure { err ->
+                            _lanSyncState.update {
+                                it.copy(
+                                    statusMessage = "Auto-kirim LAN tertunda: ${err.message ?: "Server offline"}",
+                                    isError = true
+                                )
+                            }
+                        }
+                }
             }
         }
     }
@@ -876,6 +948,328 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
         }
+    }
+
+    // --- LAN Server & Client Sync ---
+    private suspend fun loadInitialLanSyncState() = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        val cfg = LanSyncManager.loadConfig(ctx)
+        val ips = LanSyncManager.getLocalIpv4Addresses()
+        _lanSyncState.value = LanSyncUiState(
+            config = cfg,
+            isServerRunning = lanServer?.isRunning == true,
+            localIps = ips
+        )
+    }
+
+    fun refreshLanNetworkInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ips = LanSyncManager.getLocalIpv4Addresses()
+            _lanSyncState.update {
+                it.copy(
+                    localIps = ips,
+                    isServerRunning = lanServer?.isRunning == true
+                )
+            }
+        }
+    }
+
+    private fun appendServerLog(entry: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        _lanSyncState.update { cur ->
+            cur.copy(serverLogs = (listOf("[$stamp] $entry") + cur.serverLogs).take(30))
+        }
+    }
+
+    private fun ensureLanServerInstance(): LanHttpServer {
+        return lanServer ?: LanHttpServer(
+            context = getApplication(),
+            getStoreName = { storeSettings.value.storeName },
+            onImportSales = { incoming -> repo.importSyncedSalesFromLan(incoming) },
+            onDatabaseReplacedByClient = {
+                suppressAutoUpload = true
+                if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
+                    PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
+                }
+                _lanSyncState.update {
+                    it.copy(
+                        statusMessage = "Database Server diperbarui oleh Client, memuat ulang...",
+                        isError = false
+                    )
+                }
+                emitMessage("Database Server diperbarui oleh Client, memuat ulang...")
+                _restartAppRequired.tryEmit(Unit)
+            },
+            onActivityLog = { logMsg -> appendServerLog(logMsg) }
+        ).also { lanServer = it }
+    }
+
+    private fun startLanServerInternal(config: LanSyncConfig, silent: Boolean) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.SERVER))
+        val server = ensureLanServerInstance()
+        val result = server.start(saved.serverPort, saved.lanToken, saved.serverName)
+        val ips = LanSyncManager.getLocalIpv4Addresses()
+        result.onSuccess { port ->
+            val msg = if (ips.isNotEmpty()) {
+                "Server LAN aktif di ${ips.first()}:$port"
+            } else {
+                "Server LAN aktif di port $port"
+            }
+            _lanSyncState.update {
+                it.copy(
+                    config = saved,
+                    isServerRunning = true,
+                    localIps = ips,
+                    statusMessage = msg,
+                    isError = false
+                )
+            }
+            if (!silent) emitMessage(msg)
+        }.onFailure { err ->
+            val msg = err.message ?: "Gagal menjalankan Server LAN"
+            _lanSyncState.update {
+                it.copy(
+                    config = saved,
+                    isServerRunning = false,
+                    localIps = ips,
+                    statusMessage = msg,
+                    isError = true
+                )
+            }
+            if (!silent) emitMessage(msg)
+        }
+    }
+
+    fun saveLanConfig(config: LanSyncConfig) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config)
+        if (saved.role != LanDeviceRole.SERVER && lanServer?.isRunning == true) {
+            lanServer?.stop()
+            appendServerLog("Server LAN dihentikan (beralih ke mode ${saved.role.title})")
+        }
+        _lanSyncState.update {
+            it.copy(
+                config = saved,
+                isServerRunning = lanServer?.isRunning == true,
+                statusMessage = "Pengaturan LAN (${saved.role.title}) disimpan",
+                isError = false
+            )
+        }
+        emitMessage("Pengaturan LAN disimpan")
+    }
+
+    fun startLanServer(config: LanSyncConfig) {
+        viewModelScope.launch(Dispatchers.IO) {
+            startLanServerInternal(config, silent = false)
+        }
+    }
+
+    fun stopLanServer() {
+        lanServer?.stop()
+        appendServerLog("Server LAN dihentikan oleh operator")
+        _lanSyncState.update {
+            it.copy(
+                isServerRunning = false,
+                statusMessage = "Server LAN dihentikan",
+                isError = false
+            )
+        }
+        emitMessage("Server LAN dihentikan")
+    }
+
+    fun regenerateLanToken(config: LanSyncConfig) {
+        val newToken = LanSyncManager.generateSecureToken()
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(lanToken = newToken))
+        if (lanServer?.isRunning == true && saved.role == LanDeviceRole.SERVER) {
+            viewModelScope.launch(Dispatchers.IO) {
+                startLanServerInternal(saved, silent = true)
+            }
+        }
+        _lanSyncState.update {
+            it.copy(
+                config = saved,
+                statusMessage = "Token Keamanan LAN baru dibuat: $newToken",
+                isError = false
+            )
+        }
+        emitMessage("Token Keamanan LAN diperbarui")
+    }
+
+    fun scanLanServers() {
+        _lanSyncState.update {
+            it.copy(isScanning = true, isError = false, statusMessage = "Memindai Server KasirKu di jaringan Wi-Fi/LAN...")
+        }
+        viewModelScope.launch {
+            val found = LanSyncManager.discoverLanServers(getApplication())
+            _lanSyncState.update {
+                it.copy(
+                    isScanning = false,
+                    discoveredServers = found,
+                    statusMessage = if (found.isEmpty()) {
+                        "Tidak ada Server ditemukan otomatis. Pastikan satu Wi-Fi atau masukkan IP Server secara manual."
+                    } else {
+                        "Ditemukan ${found.size} Server KasirKu di jaringan lokal."
+                    },
+                    isError = false
+                )
+            }
+        }
+    }
+
+    fun testLanClientConnection(config: LanSyncConfig) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.CLIENT))
+        _lanSyncState.update {
+            it.copy(config = saved, isBusy = true, isError = false, statusMessage = "Menghubungi Server LAN...")
+        }
+        viewModelScope.launch {
+            LanSyncManager.pingServer(saved)
+                .onSuccess { ping ->
+                    val msg = "Terhubung ke Server '${ping.storeName}' (${ping.tableCount} tabel, ${ping.totalRows} baris)"
+                    _lanSyncState.update {
+                        it.copy(
+                            isBusy = false,
+                            isError = false,
+                            pingSummary = ping,
+                            statusMessage = msg
+                        )
+                    }
+                    emitMessage(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Gagal terhubung ke Server LAN"
+                    _lanSyncState.update {
+                        it.copy(isBusy = false, isError = true, pingSummary = null, statusMessage = msg)
+                    }
+                    emitMessage(msg)
+                }
+        }
+    }
+
+    fun pullDatabaseFromLanServer(config: LanSyncConfig, onRestartRequired: () -> Unit) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.CLIENT))
+        _lanSyncState.update {
+            it.copy(config = saved, isBusy = true, isError = false, statusMessage = "Mengambil database master dari Server LAN...")
+        }
+        viewModelScope.launch {
+            syncMutex.withLock {
+                suppressAutoUpload = true
+                LanSyncManager.pullAndRestoreDatabaseFromServer(getApplication(), saved)
+                    .onSuccess { msg ->
+                        if (saved.autoPullFromServerOnStart) {
+                            LanSyncManager.setSkipNextAutoPull(getApplication(), true)
+                        }
+                        if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
+                            PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
+                        }
+                        val updated = LanSyncManager.saveConfig(
+                            getApplication(),
+                            saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Ambil DB dari Server sukses")
+                        )
+                        _lanSyncState.update {
+                            it.copy(config = updated, isBusy = false, isError = false, statusMessage = msg)
+                        }
+                        emitMessage(msg)
+                        onRestartRequired()
+                    }
+                    .onFailure { err ->
+                        suppressAutoUpload = false
+                        val msg = err.message ?: "Gagal mengambil database dari Server"
+                        _lanSyncState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+                        emitMessage(msg)
+                    }
+            }
+        }
+    }
+
+    fun pushSalesToLanServer(config: LanSyncConfig) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.CLIENT))
+        _lanSyncState.update {
+            it.copy(config = saved, isBusy = true, isError = false, statusMessage = "Mengirim transaksi penjualan ke Server LAN...")
+        }
+        viewModelScope.launch {
+            val salesWithItems = withContext(Dispatchers.IO) { repo.getAllSalesWithItems() }
+            if (salesWithItems.isEmpty()) {
+                val msg = "Belum ada transaksi penjualan lokal untuk dikirim"
+                _lanSyncState.update { it.copy(isBusy = false, isError = false, statusMessage = msg) }
+                emitMessage(msg)
+                return@launch
+            }
+            LanSyncManager.pushSalesToServer(saved, salesWithItems)
+                .onSuccess { res ->
+                    val msg = "Sinkronisasi penjualan selesai: ${res.importedCount} transaksi baru dikirim (${res.alreadySyncedCount} sudah ada di Server)"
+                    val updated = LanSyncManager.saveConfig(
+                        getApplication(),
+                        saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Kirim ${res.importedCount} penjualan")
+                    )
+                    _lanSyncState.update {
+                        it.copy(config = updated, isBusy = false, isError = false, statusMessage = msg)
+                    }
+                    emitMessage(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Gagal mengirim penjualan ke Server"
+                    _lanSyncState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+                    emitMessage(msg)
+                }
+        }
+    }
+
+    fun pushFullDatabaseToLanServer(config: LanSyncConfig) {
+        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.CLIENT))
+        _lanSyncState.update {
+            it.copy(config = saved, isBusy = true, isError = false, statusMessage = "Mengirim database penuh ke Server LAN...")
+        }
+        viewModelScope.launch {
+            syncMutex.withLock {
+                LanSyncManager.pushFullDatabaseToServer(getApplication(), saved)
+                    .onSuccess { msg ->
+                        val updated = LanSyncManager.saveConfig(
+                            getApplication(),
+                            saved.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Kirim DB penuh ke Server")
+                        )
+                        _lanSyncState.update {
+                            it.copy(config = updated, isBusy = false, isError = false, statusMessage = msg)
+                        }
+                        emitMessage(msg)
+                    }
+                    .onFailure { err ->
+                        val msg = err.message ?: "Gagal mengirim database ke Server"
+                        _lanSyncState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+                        emitMessage(msg)
+                    }
+            }
+        }
+    }
+
+    private suspend fun runLanAutoPullOnStartup(cfg: LanSyncConfig): Boolean = syncMutex.withLock {
+        val ctx = getApplication<Application>()
+        _lanSyncState.update {
+            it.copy(isBusy = true, isError = false, statusMessage = "AutoSync LAN: Mengambil database dari Server...")
+        }
+        val res = LanSyncManager.pullAndRestoreDatabaseFromServer(ctx, cfg)
+        if (res.isFailure) {
+            val err = res.exceptionOrNull()?.message ?: "Server LAN tidak terjangkau"
+            val msg = "Auto-ambil Server LAN dilewati: $err"
+            _lanSyncState.update { it.copy(isBusy = false, isError = true, statusMessage = msg) }
+            emitMessage(msg)
+            return@withLock false
+        }
+        LanSyncManager.setSkipNextAutoPull(ctx, true)
+        if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
+            PythonAnywhereSqliteManager.setSkipNextAutoRestore(ctx, true)
+        }
+        val updated = LanSyncManager.saveConfig(
+            ctx,
+            cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Auto-Ambil Server LAN sukses")
+        )
+        _lanSyncState.update {
+            it.copy(
+                config = updated,
+                isBusy = false,
+                isError = false,
+                statusMessage = "Database disinkronkan dari Server LAN"
+            )
+        }
+        true
     }
 
     companion object {

@@ -8,6 +8,9 @@ import com.kasirkupos.ui.navigation.AppScreen
 import com.kasirkupos.ui.navigation.RoleMenuDefaults
 import com.kasirkupos.ui.screens.resolveCashboxIdForPaymentMethod
 import com.kasirkupos.ui.viewmodel.PosViewModel
+import com.kasirkupos.util.LanDeviceRole
+import com.kasirkupos.util.LanSyncConfig
+import com.kasirkupos.util.LanSyncManager
 import com.kasirkupos.util.LocalSqliteBackupManager
 import com.kasirkupos.util.PythonAnywhereConfig
 import com.kasirkupos.util.PythonAnywhereMode
@@ -205,5 +208,36 @@ class ExampleUnitTest {
 
     val insecureWebApp = validWebApp.copy(webAppUrl = "http://kasirkupos.pythonanywhere.com")
     assertFalse(PythonAnywhereSqliteManager.hasValidSyncCredentials(insecureWebApp))
+  }
+
+  @Test
+  fun lanSyncManager_enforcesPrivateLanAddressesAndRoundTripsSalesJson() {
+    assertTrue(LanSyncManager.isPrivateOrLocalLanHost("192.168.1.20"))
+    assertTrue(LanSyncManager.isPrivateOrLocalLanHost("10.0.0.5"))
+    assertTrue(LanSyncManager.isPrivateOrLocalLanHost("172.16.4.8"))
+    assertTrue(LanSyncManager.isPrivateOrLocalLanHost("kasirku.local"))
+    assertFalse(LanSyncManager.isPrivateOrLocalLanHost("169.254.169.254"))
+    assertFalse(LanSyncManager.isPrivateOrLocalLanHost("8.8.8.8"))
+    assertFalse(LanSyncManager.isPrivateOrLocalLanHost("example.com"))
+
+    val normalized = LanSyncManager.normalizeAndValidateLanUrl("192.168.1.15").getOrThrow()
+    assertEquals("http://192.168.1.15:8765/", normalized.toString())
+    assertTrue(LanSyncManager.normalizeAndValidateLanUrl("https://evil.example.com:8765").isFailure)
+    assertTrue(LanSyncManager.isValidPort(8765))
+    assertFalse(LanSyncManager.isValidPort(80))
+
+    val token = LanSyncManager.generateSecureToken()
+    assertEquals(8, token.length)
+    assertTrue(
+      LanSyncManager.hasValidClientCredentials(
+        LanSyncConfig(role = LanDeviceRole.CLIENT, clientTargetUrl = "192.168.1.15:8765", lanToken = token)
+      )
+    )
+    assertFalse(
+      LanSyncManager.hasValidClientCredentials(
+        LanSyncConfig(role = LanDeviceRole.CLIENT, clientTargetUrl = "https://example.com", lanToken = token)
+      )
+    )
+    assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.JARINGAN_LOKAL.menuKey))
   }
 }

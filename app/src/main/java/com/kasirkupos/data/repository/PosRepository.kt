@@ -24,6 +24,11 @@ data class PurchaseLineRequest(
     val buyPrice: Long
 )
 
+data class LanSalesImportResult(
+    val importedCount: Int,
+    val alreadySyncedCount: Int
+)
+
 class PosRepository(private val db: AppDatabase) {
     private val dao = db.posDao()
     private val seedMutex = Mutex()
@@ -234,7 +239,7 @@ class PosRepository(private val db: AppDatabase) {
         val appliedCash = (actualPaid - changeAmount).coerceIn(0L, grandTotal)
         val status = if (appliedCash < grandTotal) "TEMPO" else "SELESAI"
 
-        val invoiceNo = "INV-${SimpleDateFormat("yyMMddHHmmss", Locale.US).format(Date())}"
+        val invoiceNo = "INV-${SimpleDateFormat("yyMMddHHmmss", Locale.US).format(Date())}-${(100..999).random()}"
         val customerName = customer?.name ?: "Pelanggan Umum"
         val customerPhone = customer?.phone ?: ""
 
@@ -839,5 +844,99 @@ class PosRepository(private val db: AppDatabase) {
         if (fullFactoryReset) {
             seedIfNeeded()
         }
+    }
+
+    suspend fun importSyncedSalesFromLan(
+        incoming: List<Pair<SaleEntity, List<SaleItemEntity>>>
+    ): LanSalesImportResult = db.withTransaction {
+        var imported = 0
+        var alreadySynced = 0
+
+        for ((rawSale, rawItems) in incoming) {
+            val invoice = rawSale.invoiceNo.trim()
+            if (invoice.isBlank()) continue
+            if (dao.getSaleByInvoiceNo(invoice) != null) {
+                alreadySynced++
+                continue
+            }
+
+            val insertedSaleId = dao.insertSale(rawSale.copy(id = 0L, invoiceNo = invoice))
+            val mappedItems = rawItems.map { item ->
+                val matchedProduct = if (item.barcode.isNotBlank()) {
+                    dao.getProductByBarcode(item.barcode) ?: dao.getProductById(item.productId)
+                } else {
+                    dao.getProductById(item.productId)
+                }
+                val resolvedProductId = matchedProduct?.id ?: item.productId
+                if (matchedProduct != null && item.qty > 0) {
+                    val newStock = (matchedProduct.stock - item.qty).coerceAtLeast(0)
+                    dao.updateProduct(matchedProduct.copy(stock = newStock))
+                    dao.insertStockMovement(
+                        StockMovementEntity(
+                            productId = matchedProduct.id,
+                            productName = matchedProduct.name,
+                            type = "SALE",
+                            qtyChange = -item.qty,
+                            stockAfter = newStock,
+                            note = "Sync LAN $invoice (${rawSale.operatorName})",
+                            timestamp = rawSale.timestamp
+                        )
+                    )
+                }
+                item.copy(id = 0L, saleId = insertedSaleId, productId = resolvedProductId)
+            }
+            if (mappedItems.isNotEmpty()) {
+                dao.insertSaleItems(mappedItems)
+            }
+
+            val appliedCash = (rawSale.paidAmount - rawSale.changeAmount).coerceIn(0L, rawSale.total)
+            if (appliedCash > 0L) {
+                val box = dao.getCashboxById(rawSale.cashboxId) ?: dao.getAllCashboxes().firstOrNull()
+                if (box != null) {
+                    dao.updateCashbox(box.copy(balance = box.balance + appliedCash))
+                    dao.insertCashFlow(
+                        CashFlowEntity(
+                            cashboxId = box.id,
+                            cashboxName = box.name,
+                            type = "IN",
+                            category = "PENJUALAN",
+                            amount = appliedCash,
+                            description = "Sync LAN $invoice - ${rawSale.customerName}",
+                            referenceNo = invoice,
+                            operatorName = rawSale.operatorName,
+                            timestamp = rawSale.timestamp
+                        )
+                    )
+                }
+            }
+
+            if (appliedCash < rawSale.total) {
+                val due = rawSale.timestamp + 7L * 24L * 60L * 60L * 1000L
+                dao.insertDebtReceivable(
+                    DebtReceivableEntity(
+                        type = "PIUTANG",
+                        partnerId = rawSale.customerId,
+                        partnerName = rawSale.customerName,
+                        partnerPhone = rawSale.customerPhone,
+                        refInvoiceNo = invoice,
+                        totalAmount = rawSale.total,
+                        paidAmount = appliedCash,
+                        dueDate = due,
+                        status = if (appliedCash > 0L) "CICILAN" else "BELUM_LUNAS",
+                        notes = "Sync LAN Tempo $invoice",
+                        timestamp = rawSale.timestamp
+                    )
+                )
+            }
+
+            imported++
+        }
+
+        LanSalesImportResult(importedCount = imported, alreadySyncedCount = alreadySynced)
+    }
+
+    suspend fun getAllSalesWithItems(): List<Pair<SaleEntity, List<SaleItemEntity>>> {
+        val allSales = dao.getAllSales()
+        return allSales.map { s -> s to dao.getSaleItemsBySaleId(s.id) }
     }
 }

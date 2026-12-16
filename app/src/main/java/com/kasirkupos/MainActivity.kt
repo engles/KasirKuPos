@@ -376,6 +376,7 @@ private fun KasirMainShell(
                     AppScreen.ABOUT -> AboutScreen(viewModel)
                     AppScreen.RESET_DATA -> ResetDataScreen(viewModel)
                     AppScreen.TRANSFER_DATA -> TransferDataScreen(viewModel)
+                    AppScreen.JARINGAN_LOKAL -> JaringanLokalScreen(viewModel)
                     AppScreen.DATABASE_PYTHONANYWHERE -> DatabasePythonAnywhereScreen(viewModel)
                 }
             }
@@ -424,5 +425,6 @@ private fun iconForScreen(screen: AppScreen): ImageVector = when (screen) {
     AppScreen.ABOUT -> Icons.Default.Info
     AppScreen.RESET_DATA -> Icons.Default.DeleteForever
     AppScreen.TRANSFER_DATA -> Icons.Default.ImportExport
+    AppScreen.JARINGAN_LOKAL -> Icons.Default.Router
     AppScreen.DATABASE_PYTHONANYWHERE -> Icons.Default.Storage
 }

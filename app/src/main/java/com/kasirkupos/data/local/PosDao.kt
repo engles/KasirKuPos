@@ -174,6 +174,9 @@ interface PosDao {
     @Query("SELECT * FROM sales WHERE id = :id LIMIT 1")
     suspend fun getSaleById(id: Long): SaleEntity?
 
+    @Query("SELECT * FROM sales WHERE invoiceNo = :invoiceNo LIMIT 1")
+    suspend fun getSaleByInvoiceNo(invoiceNo: String): SaleEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSale(sale: SaleEntity): Long
 
