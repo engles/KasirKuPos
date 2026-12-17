@@ -1168,6 +1168,75 @@ class PosRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun applyFullPythonAnywhereSnapshotInPlace(snapshot: LanFullStateSnapshot) = db.withTransaction {
+        dao.clearSaleItems()
+        dao.clearSales()
+        dao.clearPurchaseItems()
+        dao.clearPurchases()
+        dao.clearReturns()
+        dao.clearCashFlows()
+        dao.clearDebtsReceivables()
+        dao.clearStockMovements()
+        dao.clearProductPrices()
+        dao.clearProducts()
+        dao.clearCategories()
+        dao.clearDiscountPackages()
+        dao.clearPriceLevels()
+        dao.clearCustomers()
+        dao.clearSuppliers()
+        dao.clearCashboxes()
+        dao.clearOperators()
+
+        if (snapshot.categories.isNotEmpty()) dao.insertCategories(snapshot.categories)
+        if (snapshot.priceLevels.isNotEmpty()) dao.insertPriceLevels(snapshot.priceLevels)
+        if (snapshot.productPrices.isNotEmpty()) dao.insertProductPrices(snapshot.productPrices)
+        if (snapshot.products.isNotEmpty()) dao.insertProducts(snapshot.products)
+        if (snapshot.discountPackages.isNotEmpty()) dao.insertDiscountPackages(snapshot.discountPackages)
+        if (snapshot.stockMovements.isNotEmpty()) dao.insertStockMovements(snapshot.stockMovements)
+        if (snapshot.customers.isNotEmpty()) dao.insertCustomers(snapshot.customers)
+        if (snapshot.suppliers.isNotEmpty()) dao.insertSuppliers(snapshot.suppliers)
+        if (snapshot.operators.isNotEmpty()) dao.insertOperators(snapshot.operators)
+        if (snapshot.cashboxes.isNotEmpty()) dao.insertCashboxes(snapshot.cashboxes)
+        if (snapshot.cashFlows.isNotEmpty()) dao.insertCashFlows(snapshot.cashFlows)
+        if (snapshot.sales.isNotEmpty()) dao.insertSales(snapshot.sales)
+        if (snapshot.saleItems.isNotEmpty()) dao.insertSaleItems(snapshot.saleItems)
+        if (snapshot.purchases.isNotEmpty()) dao.insertPurchases(snapshot.purchases)
+        if (snapshot.purchaseItems.isNotEmpty()) dao.insertPurchaseItems(snapshot.purchaseItems)
+        if (snapshot.returns.isNotEmpty()) dao.insertReturns(snapshot.returns)
+        if (snapshot.debtsReceivables.isNotEmpty()) dao.insertDebtsReceivables(snapshot.debtsReceivables)
+
+        snapshot.storeSettings?.let { incoming ->
+            val local = dao.getStoreSettings() ?: StoreSettingsEntity()
+            val validOperatorId = when {
+                local.currentOperatorId != 0L && snapshot.operators.any { it.id == local.currentOperatorId && it.isActive } ->
+                    local.currentOperatorId
+                incoming.currentOperatorId != 0L && snapshot.operators.any { it.id == incoming.currentOperatorId && it.isActive } ->
+                    incoming.currentOperatorId
+                else -> 0L
+            }
+            val resolvedPrinterName = incoming.printerName.ifBlank { local.printerName }
+            val resolvedPrinterAddr = incoming.printerAddress.ifBlank { local.printerAddress }
+            val resolvedStoreLogo = incoming.storeLogoPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
+                ?: local.storeLogoPath
+            val resolvedReceiptLogo = incoming.receiptLogoPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
+                ?: local.receiptLogoPath
+            val resolvedSignature = incoming.signaturePath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
+                ?: local.signaturePath
+
+            dao.insertStoreSettings(
+                incoming.copy(
+                    id = 1,
+                    currentOperatorId = validOperatorId,
+                    storeLogoPath = resolvedStoreLogo,
+                    receiptLogoPath = resolvedReceiptLogo,
+                    signaturePath = resolvedSignature,
+                    printerName = resolvedPrinterName,
+                    printerAddress = resolvedPrinterAddr
+                )
+            )
+        }
+    }
+
     suspend fun applyPartialLanSyncFromClient(
         changedTables: Set<String>,
         snapshot: LanFullStateSnapshot

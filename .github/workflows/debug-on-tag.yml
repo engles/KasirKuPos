@@ -1,0 +1,103 @@
+name: Debug on Tag
+
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag rilis untuk upload Debug APK (contoh: v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  debug-on-tag:
+    name: Build Debug APK & Upload to Release on Tag
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore and env
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+          chmod +x gradlew
+
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Prepare Debug APK for Release Upload
+        id: debug_asset
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          mkdir -p release-debug-assets
+          APK_SRC=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$APK_SRC" "release-debug-assets/kasirku-pos-${TAG}-debug.apk"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Debug APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kasirku-pos-debug-${{ steps.debug_asset.outputs.tag }}
+          path: release-debug-assets/*.apk
+          if-no-files-found: error
+
+      - name: Upload Debug APK Directly to Release on Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.debug_asset.outputs.tag }}
+        run: |
+          SUCCESS=0
+          for i in 1 2 3 4 5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              if gh release upload "$TAG" release-debug-assets/*.apk --clobber; then
+                SUCCESS=1
+                break
+              fi
+            else
+              if gh release create "$TAG" release-debug-assets/*.apk --title "Release $TAG" --generate-notes; then
+                SUCCESS=1
+                break
+              fi
+            fi
+            sleep 3
+          done
+          if [ "$SUCCESS" -ne 1 ]; then
+            echo "Failed to upload debug APK to release $TAG"
+            exit 1
+          fi

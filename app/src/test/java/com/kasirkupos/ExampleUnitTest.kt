@@ -192,6 +192,7 @@ class ExampleUnitTest {
     val defaults = PythonAnywhereConfig()
     assertFalse(defaults.autoUploadEnabled)
     assertFalse(defaults.autoRestoreOnStart)
+    assertFalse(defaults.autoDownloadAndRestore)
     assertFalse(PythonAnywhereSqliteManager.hasValidSyncCredentials(defaults))
 
     val validFiles = PythonAnywhereConfig(

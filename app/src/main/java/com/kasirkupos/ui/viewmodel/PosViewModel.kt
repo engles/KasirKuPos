@@ -160,6 +160,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
 
     private var lanRealtimeJob: Job? = null
+    private var pythonAnywhereAutoDownloadJob: Job? = null
 
     private val _restartAppRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val restartAppRequired: SharedFlow<Unit> = _restartAppRequired.asSharedFlow()
@@ -253,13 +254,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
             val skipRestore = PythonAnywhereSqliteManager.consumeSkipNextAutoRestore(ctx)
             val cfg = _pythonAnywhereState.value.config
+            var restoredOnStartup = false
             if (!skipRestore && cfg.autoRestoreOnStart && PythonAnywhereSqliteManager.hasValidSyncCredentials(cfg)) {
-                val restored = runAutoRestoreOnStartup(cfg)
-                if (restored) {
-                    _isInitialized.value = true
-                    _restartAppRequired.tryEmit(Unit)
-                    return@launch
-                }
+                restoredOnStartup = runAutoRestoreOnStartup(cfg)
             }
             if (!AuthPreferences.isAutoLoginEnabled(ctx)) {
                 repo.ensureLoggedOut()
@@ -269,6 +266,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             delay(400L)
             suppressAutoUpload = false
             restartLanRealtimeSyncLoopIfNeeded()
+            restartPythonAnywhereAutoDownloadLoopIfNeeded(
+                skipInitialImmediateCheck = restoredOnStartup || skipRestore
+            )
         }
 
         viewModelScope.launch {
@@ -336,6 +336,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         lanRealtimeJob?.cancel()
+        pythonAnywhereAutoDownloadJob?.cancel()
         runCatching { db.invalidationTracker.removeObserver(dbInvalidationObserver) }
         // Intentionally keep LanServerRuntime and LanServerService running in the background when UI closes.
     }
@@ -844,28 +845,34 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _pythonAnywhereState.update {
             it.copy(config = saved, statusMessage = "Konfigurasi PythonAnywhere disimpan", isError = false)
         }
+        restartPythonAnywhereAutoDownloadLoopIfNeeded(skipInitialImmediateCheck = true)
         emitMessage("Konfigurasi PythonAnywhere disimpan")
     }
 
     fun updatePythonAnywhereAutoSync(
         baseConfig: PythonAnywhereConfig,
         autoUploadEnabled: Boolean,
-        autoRestoreOnStart: Boolean
+        autoRestoreOnStart: Boolean,
+        autoDownloadAndRestore: Boolean = baseConfig.autoDownloadAndRestore
     ) {
         val saved = PythonAnywhereSqliteManager.saveConfig(
             getApplication(),
             baseConfig.copy(
                 autoUploadEnabled = autoUploadEnabled,
-                autoRestoreOnStart = autoRestoreOnStart
+                autoRestoreOnStart = autoRestoreOnStart,
+                autoDownloadAndRestore = autoDownloadAndRestore
             )
         )
-        val missingCreds = (autoUploadEnabled || autoRestoreOnStart) &&
+        val missingCreds = (autoUploadEnabled || autoRestoreOnStart || autoDownloadAndRestore) &&
             !PythonAnywhereSqliteManager.hasValidSyncCredentials(saved)
+        val activeModes = buildList {
+            if (autoUploadEnabled) add("Auto Upload")
+            if (autoRestoreOnStart) add("Auto Pulihkan saat buka")
+            if (autoDownloadAndRestore) add("Auto Download & Pulihkan live")
+        }
         val statusMsg = when {
             missingCreds -> "AutoSync diaktifkan. Lengkapi URL/Username & API Token lalu simpan."
-            autoUploadEnabled && autoRestoreOnStart -> "AutoSync aktif: Auto Upload & Auto Pulihkan saat buka aplikasi"
-            autoUploadEnabled -> "AutoSync aktif: Auto Upload saat ada perubahan data"
-            autoRestoreOnStart -> "AutoSync aktif: Auto Pulihkan saat aplikasi dibuka"
+            activeModes.isNotEmpty() -> "AutoSync aktif: ${activeModes.joinToString(" • ")}"
             else -> "AutoSync dinonaktifkan"
         }
         _pythonAnywhereState.update {
@@ -874,6 +881,147 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage(statusMsg)
         if (autoUploadEnabled && !missingCreds && _isInitialized.value) {
             autoUploadSignals.tryEmit(Unit)
+        }
+        restartPythonAnywhereAutoDownloadLoopIfNeeded(skipInitialImmediateCheck = false)
+    }
+
+    private suspend fun applyPythonAnywherePreviewInPlaceLocked(
+        cfg: PythonAnywhereConfig,
+        syncNote: String
+    ): Result<String> {
+        val ctx = getApplication<Application>()
+        val prevSuppressAutoUpload = suppressAutoUpload
+        suppressAutoUpload = true
+        serverSyncSuppressionCount.incrementAndGet()
+        suppressObserverUntilMs = Long.MAX_VALUE
+        return try {
+            val bundle = PythonAnywhereSqliteManager.readPreviewAsSnapshot(ctx).getOrElse { err ->
+                return Result.failure(err)
+            }
+            repo.applyFullPythonAnywhereSnapshotInPlace(bundle.snapshot)
+            PythonAnywhereSqliteManager.setLastSyncedRemoteSha256(ctx, bundle.sha256)
+            if (LanServerRuntime.isRunning()) {
+                LanServerRuntime.notifyLocalDataChanged()
+            }
+            val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
+                ctx,
+                cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = syncNote)
+            )
+            val localTables = withContext(Dispatchers.IO) {
+                runCatching { PythonAnywhereSqliteManager.inspectLocalAppTables(ctx) }.getOrDefault(emptyList())
+            }
+            val localSummary = withContext(Dispatchers.IO) {
+                runCatching { LocalSqliteBackupManager.getLocalDatabaseSummary(ctx) }.getOrDefault(LocalDatabaseSummary())
+            }
+            val msg = "Database berhasil dipulihkan langsung tanpa restart (${bundle.tables.size} tabel, ${bundle.fileSizeBytes / 1024} KB)."
+            _pythonAnywhereState.update {
+                it.copy(
+                    config = updatedCfg,
+                    isLoading = false,
+                    isAutoSyncing = false,
+                    statusMessage = msg,
+                    isError = false,
+                    remoteFileExists = true,
+                    hasDownloadedPreview = true,
+                    previewSizeBytes = bundle.fileSizeBytes,
+                    tables = bundle.tables,
+                    selectedTable = it.selectedTable ?: bundle.tables.firstOrNull()?.name,
+                    localTables = localTables,
+                    queryResult = null
+                )
+            }
+            _localBackupState.update { it.copy(localSummary = localSummary) }
+            Result.success(msg)
+        } catch (err: Exception) {
+            Result.failure(err)
+        } finally {
+            suppressObserverUntilMs = System.currentTimeMillis() + 600L
+            serverSyncSuppressionCount.decrementAndGet()
+            delay(250L)
+            suppressAutoUpload = prevSuppressAutoUpload
+        }
+    }
+
+    private fun restartPythonAnywhereAutoDownloadLoopIfNeeded(
+        skipInitialImmediateCheck: Boolean = false
+    ) {
+        pythonAnywhereAutoDownloadJob?.cancel()
+        pythonAnywhereAutoDownloadJob = null
+
+        val cfg = _pythonAnywhereState.value.config
+        if (!cfg.autoDownloadAndRestore || !PythonAnywhereSqliteManager.hasValidSyncCredentials(cfg)) {
+            return
+        }
+
+        pythonAnywhereAutoDownloadJob = viewModelScope.launch(Dispatchers.IO) {
+            var skipFirst = skipInitialImmediateCheck
+            while (isActive) {
+                if (skipFirst) {
+                    skipFirst = false
+                    delay(20_000L)
+                }
+                val currentCfg = _pythonAnywhereState.value.config
+                if (!currentCfg.autoDownloadAndRestore ||
+                    !PythonAnywhereSqliteManager.hasValidSyncCredentials(currentCfg)
+                ) {
+                    break
+                }
+                if (checkoutInProgressCount.get() == 0 && !suppressAutoUpload) {
+                    syncMutex.withLock {
+                        val latestCfg = _pythonAnywhereState.value.config
+                        if (latestCfg.autoDownloadAndRestore &&
+                            PythonAnywhereSqliteManager.hasValidSyncCredentials(latestCfg) &&
+                            checkoutInProgressCount.get() == 0
+                        ) {
+                            _pythonAnywhereState.update { it.copy(isAutoSyncing = true) }
+                            val ctx = getApplication<Application>()
+                            val dlRes = PythonAnywhereSqliteManager.downloadAndInspectRemoteDatabase(ctx, latestCfg)
+                            dlRes.onSuccess { summary ->
+                                val preview = PythonAnywhereSqliteManager.getPreviewFile(ctx)
+                                val remoteHash = runCatching {
+                                    PythonAnywhereSqliteManager.computeFileSha256(preview)
+                                }.getOrDefault("")
+                                val lastHash = PythonAnywhereSqliteManager.getLastSyncedRemoteSha256(ctx)
+                                if (remoteHash.isNotBlank() && remoteHash != lastHash) {
+                                    applyPythonAnywherePreviewInPlaceLocked(
+                                        latestCfg,
+                                        syncNote = "Auto-Download & Pulihkan live"
+                                    ).onSuccess { msg ->
+                                        emitMessage("Auto-Download selesai: data diperbarui langsung")
+                                    }.onFailure { err ->
+                                        _pythonAnywhereState.update {
+                                            it.copy(
+                                                isAutoSyncing = false,
+                                                statusMessage = "Auto-Pulihkan dilewati: ${err.message ?: "File belum valid"}",
+                                                isError = true
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    _pythonAnywhereState.update {
+                                        it.copy(
+                                            isAutoSyncing = false,
+                                            remoteFileExists = true,
+                                            hasDownloadedPreview = true,
+                                            previewSizeBytes = summary.sizeBytes ?: it.previewSizeBytes,
+                                            tables = if (summary.tables.isNotEmpty()) summary.tables else it.tables
+                                        )
+                                    }
+                                }
+                            }.onFailure { err ->
+                                _pythonAnywhereState.update {
+                                    it.copy(
+                                        isAutoSyncing = false,
+                                        statusMessage = "Auto-Download tertunda: ${err.message ?: "Koneksi terganggu"}",
+                                        isError = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                delay(20_000L)
+            }
         }
     }
 
@@ -890,26 +1038,13 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage(msg)
             return@withLock false
         }
-        val restoreRes = PythonAnywhereSqliteManager.restorePreviewToLocalPosDatabase(ctx)
+        val restoreRes = applyPythonAnywherePreviewInPlaceLocked(cfg, syncNote = "Auto-Pulihkan sukses")
         if (restoreRes.isFailure) {
             val err = restoreRes.exceptionOrNull()?.message ?: "File server tidak kompatibel"
             val msg = "Auto-pulihkan dilewati: $err"
             _pythonAnywhereState.update { it.copy(isLoading = false, isError = true, statusMessage = msg) }
             emitMessage(msg)
             return@withLock false
-        }
-        PythonAnywhereSqliteManager.setSkipNextAutoRestore(ctx, true)
-        val updatedCfg = PythonAnywhereSqliteManager.saveConfig(
-            ctx,
-            cfg.copy(lastSyncAt = System.currentTimeMillis(), lastSyncNote = "Auto-Pulihkan sukses")
-        )
-        _pythonAnywhereState.update {
-            it.copy(
-                config = updatedCfg,
-                isLoading = false,
-                isError = false,
-                statusMessage = "Auto-pulihkan database dari PythonAnywhere berhasil"
-            )
         }
         true
     }
@@ -1093,22 +1228,52 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun restoreDownloadedDatabase(onRestartRequired: () -> Unit) {
-        _pythonAnywhereState.update { it.copy(isLoading = true, isError = false, statusMessage = "Memulihkan database POS lokal...") }
+    fun downloadAndRestoreFromPythonAnywhere(config: PythonAnywhereConfig) {
+        val saved = PythonAnywhereSqliteManager.saveConfig(getApplication(), config)
+        _pythonAnywhereState.update {
+            it.copy(
+                config = saved,
+                isLoading = true,
+                isError = false,
+                statusMessage = "Mengunduh & memulihkan database dari PythonAnywhere..."
+            )
+        }
         viewModelScope.launch {
             syncMutex.withLock {
-                suppressAutoUpload = true
-                PythonAnywhereSqliteManager.restorePreviewToLocalPosDatabase(getApplication())
+                val ctx = getApplication<Application>()
+                val dlRes = PythonAnywhereSqliteManager.downloadAndInspectRemoteDatabase(ctx, saved)
+                if (dlRes.isFailure) {
+                    val msg = dlRes.exceptionOrNull()?.message ?: "Gagal mengunduh database"
+                    _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
+                    emitMessage(msg)
+                    return@withLock
+                }
+                applyPythonAnywherePreviewInPlaceLocked(saved, syncNote = "Download & Pulihkan sukses")
                     .onSuccess { msg ->
-                        if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
-                            PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
-                        }
-                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = false) }
                         emitMessage(msg)
-                        onRestartRequired()
                     }
                     .onFailure { err ->
-                        suppressAutoUpload = false
+                        val msg = err.message ?: "Gagal memulihkan database"
+                        _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
+                        emitMessage(msg)
+                    }
+            }
+        }
+    }
+
+    fun restoreDownloadedDatabase(onCompleted: () -> Unit = {}) {
+        _pythonAnywhereState.update {
+            it.copy(isLoading = true, isError = false, statusMessage = "Memulihkan database POS lokal secara langsung...")
+        }
+        viewModelScope.launch {
+            syncMutex.withLock {
+                val cfg = _pythonAnywhereState.value.config
+                applyPythonAnywherePreviewInPlaceLocked(cfg, syncNote = "Pulihkan snapshot sukses")
+                    .onSuccess { msg ->
+                        emitMessage(msg)
+                        onCompleted()
+                    }
+                    .onFailure { err ->
                         val msg = err.message ?: "Gagal memulihkan database"
                         _pythonAnywhereState.update { it.copy(isLoading = false, statusMessage = msg, isError = true) }
                         emitMessage(msg)

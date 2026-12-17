@@ -1,9 +1,5 @@
 package com.kasirkupos.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -34,7 +29,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kasirkupos.MainActivity
 import com.kasirkupos.ui.components.EmptyStateView
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
@@ -47,7 +41,6 @@ import com.kasirkupos.util.formatDateTime
 
 @Composable
 fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uiState by viewModel.pythonAnywhereState.collectAsStateWithLifecycle()
 
@@ -59,12 +52,14 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
     var apiToken by remember(uiState.config) { mutableStateOf(uiState.config.apiToken) }
     var autoUploadEnabled by remember(uiState.config) { mutableStateOf(uiState.config.autoUploadEnabled) }
     var autoRestoreOnStart by remember(uiState.config) { mutableStateOf(uiState.config.autoRestoreOnStart) }
+    var autoDownloadAndRestore by remember(uiState.config) { mutableStateOf(uiState.config.autoDownloadAndRestore) }
     var showToken by remember { mutableStateOf(false) }
 
     var sqlInput by remember { mutableStateOf("SELECT * FROM products LIMIT 25") }
     var showFlaskGuide by remember { mutableStateOf(false) }
     var confirmUpload by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
+    var confirmDownloadAndRestore by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshLocalDatabaseSummary()
@@ -78,7 +73,8 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
         webAppUrl = webAppUrl,
         apiToken = apiToken,
         autoUploadEnabled = autoUploadEnabled,
-        autoRestoreOnStart = autoRestoreOnStart
+        autoRestoreOnStart = autoRestoreOnStart,
+        autoDownloadAndRestore = autoDownloadAndRestore
     )
 
     LazyColumn(
@@ -337,7 +333,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
 
                     val draftCfg = currentConfig()
                     val hasValidCreds = PythonAnywhereSqliteManager.hasValidSyncCredentials(draftCfg)
-                    val anyAutoSyncActive = autoUploadEnabled || autoRestoreOnStart
+                    val anyAutoSyncActive = autoUploadEnabled || autoRestoreOnStart || autoDownloadAndRestore
                     Surface(
                         color = if (anyAutoSyncActive) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -417,7 +413,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                     .clickable(role = Role.Checkbox) {
                                         val next = !autoUploadEnabled
                                         autoUploadEnabled = next
-                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart)
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart, autoDownloadAndRestore)
                                     }
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -426,7 +422,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                     checked = autoUploadEnabled,
                                     onCheckedChange = { next ->
                                         autoUploadEnabled = next
-                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart)
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, next, autoRestoreOnStart, autoDownloadAndRestore)
                                     },
                                     modifier = Modifier.testTag("pa_autosync_upload_checkbox")
                                 )
@@ -458,7 +454,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                     .clickable(role = Role.Checkbox) {
                                         val next = !autoRestoreOnStart
                                         autoRestoreOnStart = next
-                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next)
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next, autoDownloadAndRestore)
                                     }
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -467,7 +463,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                     checked = autoRestoreOnStart,
                                     onCheckedChange = { next ->
                                         autoRestoreOnStart = next
-                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next)
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, next, autoDownloadAndRestore)
                                     },
                                     modifier = Modifier.testTag("pa_autosync_restore_checkbox")
                                 )
@@ -482,7 +478,48 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                                         fontWeight = FontWeight.Medium
                                     )
                                     Text(
-                                        text = "Otomatis mengunduh dan memulihkan database dari PythonAnywhere ketika aplikasi dibuka tanpa klik Pulihkan manual.",
+                                        text = "Otomatis mengunduh dan memulihkan database dari PythonAnywhere ketika aplikasi dibuka langsung tanpa menutup aplikasi.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Checkbox) {
+                                        val next = !autoDownloadAndRestore
+                                        autoDownloadAndRestore = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, autoRestoreOnStart, next)
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = autoDownloadAndRestore,
+                                    onCheckedChange = { next ->
+                                        autoDownloadAndRestore = next
+                                        viewModel.updatePythonAnywhereAutoSync(draftCfg, autoUploadEnabled, autoRestoreOnStart, next)
+                                    },
+                                    modifier = Modifier.testTag("pa_autosync_download_restore_checkbox")
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto Download & Pulihkan berkala (tanpa restart)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "Otomatis mengecek, mengunduh pembaruan dari PythonAnywhere, dan memulihkan data langsung tanpa menutup atau membuka kembali aplikasi.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -530,6 +567,19 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                         }
                     }
 
+                    FilledTonalButton(
+                        onClick = { confirmDownloadAndRestore = true },
+                        enabled = !uiState.isLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("pa_download_restore_live_btn")
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Download & Pulihkan Langsung (Tanpa Restart)")
+                    }
+
                     if (uiState.hasDownloadedPreview) {
                         OutlinedButton(
                             onClick = { confirmRestore = true },
@@ -541,7 +591,7 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
                         ) {
                             Icon(Icons.Default.Restore, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Pulihkan Snapshot Unduhan (${uiState.previewSizeBytes / 1024} KB) ke POS Lokal")
+                            Text("Pulihkan Snapshot Unduhan (${uiState.previewSizeBytes / 1024} KB) Tanpa Restart")
                         }
                     }
                 }
@@ -740,28 +790,42 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
         )
     }
 
+    if (confirmDownloadAndRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmDownloadAndRestore = false },
+            title = { Text("Download & Pulihkan Langsung?") },
+            text = {
+                Text("Database terbaru dari PythonAnywhere akan diunduh dan langsung memulihkan data POS lokal tanpa menutup atau membuka kembali aplikasi (cadangan .bak dibuat otomatis).")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDownloadAndRestore = false
+                        viewModel.downloadAndRestoreFromPythonAnywhere(currentConfig())
+                    }
+                ) { Text("Ya, Download & Pulihkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDownloadAndRestore = false }) { Text("Batal") }
+            }
+        )
+    }
+
     if (confirmRestore) {
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
             title = { Text("Pulihkan Database dari PythonAnywhere?") },
             text = {
-                Text("Database KasirKu POS lokal akan diganti dengan file SQLite yang baru diunduh (salinan cadangan lokal tetap dibuat otomatis). Aplikasi akan dimuat ulang.")
+                Text("Database KasirKu POS lokal akan diganti secara langsung dengan snapshot unduhan tanpa menutup atau membuka kembali aplikasi (salinan cadangan .bak dibuat otomatis).")
             },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         confirmRestore = false
-                        viewModel.restoreDownloadedDatabase {
-                            val act = context.findActivity()
-                            val restartIntent = Intent(context, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                            }
-                            context.startActivity(restartIntent)
-                            act?.finish()
-                        }
+                        viewModel.restoreDownloadedDatabase()
                     }
-                ) { Text("Ya, Pulihkan & Muat Ulang") }
+                ) { Text("Ya, Pulihkan Langsung") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmRestore = false }) { Text("Batal") }
@@ -818,10 +882,4 @@ fun DatabasePythonAnywhereScreen(viewModel: PosViewModel) {
             }
         )
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

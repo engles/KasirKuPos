@@ -1,8 +1,9 @@
 package com.kasirkupos.util
 
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import com.kasirkupos.data.local.AppDatabase
+import com.kasirkupos.data.local.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -19,6 +20,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.InetAddress
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 enum class PythonAnywhereMode(val title: String, val subtitle: String) {
@@ -42,7 +44,8 @@ data class PythonAnywhereConfig(
     val lastSyncAt: Long = 0L,
     val lastSyncNote: String = "",
     val autoUploadEnabled: Boolean = false,
-    val autoRestoreOnStart: Boolean = false
+    val autoRestoreOnStart: Boolean = false,
+    val autoDownloadAndRestore: Boolean = false
 )
 
 data class RemoteTableSummary(
@@ -76,6 +79,8 @@ object PythonAnywhereSqliteManager {
     private const val KEY_LAST_SYNC_NOTE = "last_sync_note"
     private const val KEY_AUTO_UPLOAD = "auto_upload_enabled"
     private const val KEY_AUTO_RESTORE = "auto_restore_on_start"
+    private const val KEY_AUTO_DOWNLOAD_RESTORE = "auto_download_and_restore"
+    private const val KEY_LAST_REMOTE_SHA256 = "last_remote_sha256"
     private const val KEY_SKIP_NEXT_AUTO_RESTORE = "skip_next_auto_restore"
 
     private const val PREVIEW_DB_NAME = "pythonanywhere_remote_preview.db"
@@ -106,7 +111,8 @@ object PythonAnywhereSqliteManager {
             lastSyncAt = prefs.getLong(KEY_LAST_SYNC_AT, 0L),
             lastSyncNote = prefs.getString(KEY_LAST_SYNC_NOTE, "") ?: "",
             autoUploadEnabled = prefs.getBoolean(KEY_AUTO_UPLOAD, false),
-            autoRestoreOnStart = prefs.getBoolean(KEY_AUTO_RESTORE, false)
+            autoRestoreOnStart = prefs.getBoolean(KEY_AUTO_RESTORE, false),
+            autoDownloadAndRestore = prefs.getBoolean(KEY_AUTO_DOWNLOAD_RESTORE, false)
         )
     }
 
@@ -138,9 +144,35 @@ object PythonAnywhereSqliteManager {
             .putString(KEY_LAST_SYNC_NOTE, saved.lastSyncNote)
             .putBoolean(KEY_AUTO_UPLOAD, saved.autoUploadEnabled)
             .putBoolean(KEY_AUTO_RESTORE, saved.autoRestoreOnStart)
+            .putBoolean(KEY_AUTO_DOWNLOAD_RESTORE, saved.autoDownloadAndRestore)
             .apply()
 
         return saved
+    }
+
+    fun getLastSyncedRemoteSha256(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_REMOTE_SHA256, "")
+            .orEmpty()
+    }
+
+    fun setLastSyncedRemoteSha256(context: Context, sha256: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_REMOTE_SHA256, sha256)
+            .apply()
+    }
+
+    fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(16 * 1024)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun setSkipNextAutoRestore(context: Context, skip: Boolean) {
@@ -370,6 +402,9 @@ object PythonAnywhereSqliteManager {
                         }
                         "Database (${snapshot.length() / 1024} KB) berhasil di-upload ke Web App"
                     }
+                }.also {
+                    val uploadedHash = computeFileSha256(snapshot)
+                    setLastSyncedRemoteSha256(context, uploadedHash)
                 }
             } finally {
                 snapshot.delete()
@@ -484,6 +519,362 @@ object PythonAnywhereSqliteManager {
             }
             executeReadOnlyQueryInternal(context, config, sql.trim(), sourceLabel = "Hasil Query SQL")
         }
+    }
+
+    data class DownloadedSnapshotBundle(
+        val snapshot: LanFullStateSnapshot,
+        val tables: List<RemoteTableSummary>,
+        val sha256: String,
+        val fileSizeBytes: Long
+    )
+
+    suspend fun readPreviewAsSnapshot(context: Context): Result<DownloadedSnapshotBundle> = withContext(Dispatchers.IO) {
+        runCatching {
+            val preview = getPreviewFile(context)
+            require(isValidSqliteFile(preview)) { "Belum ada file SQLite hasil unduhan yang valid" }
+
+            val tables = inspectSqliteTables(preview)
+            val tableNames = tables.map { it.name.lowercase() }.toSet()
+            val missing = REQUIRED_KASIRKU_TABLES.filterNot { it in tableNames }
+            require(missing.isEmpty()) {
+                "Database ini bukan database KasirKu POS (tabel tidak lengkap: ${missing.joinToString()})"
+            }
+
+            // Save local safety backup before applying live snapshot
+            val targetDb = context.getDatabasePath("kasirku_pos.db")
+            AppDatabase.checkpoint()
+            if (targetDb.exists()) {
+                targetDb.copyTo(File(targetDb.parentFile, "kasirku_pos.db.bak"), overwrite = true)
+            }
+
+            val snapshot = readSqliteSnapshotFromFile(preview, tableNames)
+            val sha256 = computeFileSha256(preview)
+            DownloadedSnapshotBundle(
+                snapshot = snapshot,
+                tables = tables,
+                sha256 = sha256,
+                fileSizeBytes = preview.length()
+            )
+        }
+    }
+
+    private fun readSqliteSnapshotFromFile(dbFile: File, availableTablesLower: Set<String>): LanFullStateSnapshot {
+        val db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        return db.use { conn ->
+            fun <T> readTable(tableName: String, mapper: (Cursor) -> T): List<T> {
+                if (tableName.lowercase() !in availableTablesLower) return emptyList()
+                val out = mutableListOf<T>()
+                conn.rawQuery("SELECT * FROM \"$tableName\"", null).use { c ->
+                    while (c.moveToNext()) {
+                        out.add(mapper(c))
+                    }
+                }
+                return out
+            }
+
+            val categories = readTable("categories") { c ->
+                CategoryEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    colorHex = c.optString("colorHex", "#0B6E4F")
+                )
+            }
+            val priceLevels = readTable("price_levels") { c ->
+                PriceLevelEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    discountPercent = c.optDouble("discountPercent", 0.0),
+                    description = c.optString("description")
+                )
+            }
+            val productPrices = readTable("product_prices") { c ->
+                ProductPriceEntity(
+                    id = c.optLong("id"),
+                    productId = c.optLong("productId"),
+                    priceLevelId = c.optLong("priceLevelId"),
+                    customPrice = c.optLong("customPrice")
+                )
+            }
+            val products = readTable("products") { c ->
+                ProductEntity(
+                    id = c.optLong("id"),
+                    barcode = c.optString("barcode"),
+                    sku = c.optString("sku"),
+                    name = c.optString("name"),
+                    categoryId = c.optLong("categoryId", 1L),
+                    buyPrice = c.optLong("buyPrice"),
+                    sellPrice = c.optLong("sellPrice"),
+                    stock = c.optInt("stock"),
+                    minStock = c.optInt("minStock", 5),
+                    unit = c.optString("unit", "Pcs"),
+                    colorTag = c.optString("colorTag", "#0B6E4F"),
+                    isActive = c.optBool("isActive", true)
+                )
+            }
+            val discountPackages = readTable("discount_packages") { c ->
+                DiscountPackageEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    description = c.optString("description"),
+                    discountType = c.optString("discountType", "PERCENT"),
+                    discountValue = c.optDouble("discountValue", 0.0),
+                    minQty = c.optInt("minQty", 1),
+                    minTotal = c.optLong("minTotal"),
+                    isActive = c.optBool("isActive", true)
+                )
+            }
+            val stockMovements = readTable("stock_movements") { c ->
+                StockMovementEntity(
+                    id = c.optLong("id"),
+                    productId = c.optLong("productId"),
+                    productName = c.optString("productName"),
+                    type = c.optString("type", "IN"),
+                    qtyChange = c.optInt("qtyChange"),
+                    stockAfter = c.optInt("stockAfter"),
+                    note = c.optString("note"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val customers = readTable("customers") { c ->
+                CustomerEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    phone = c.optString("phone"),
+                    address = c.optString("address"),
+                    priceLevelId = c.optLong("priceLevelId", 1L),
+                    notes = c.optString("notes")
+                )
+            }
+            val suppliers = readTable("suppliers") { c ->
+                SupplierEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    phone = c.optString("phone"),
+                    address = c.optString("address"),
+                    company = c.optString("company"),
+                    notes = c.optString("notes")
+                )
+            }
+            val operators = readTable("operators") { c ->
+                OperatorEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    username = c.optString("username"),
+                    pin = c.optString("pin"),
+                    role = c.optString("role", "KASIR"),
+                    isActive = c.optBool("isActive", true)
+                )
+            }
+            val cashboxes = readTable("cashboxes") { c ->
+                CashboxEntity(
+                    id = c.optLong("id"),
+                    name = c.optString("name"),
+                    type = c.optString("type", "TUNAI"),
+                    balance = c.optLong("balance"),
+                    accountNumber = c.optString("accountNumber")
+                )
+            }
+            val cashFlows = readTable("cash_flows") { c ->
+                CashFlowEntity(
+                    id = c.optLong("id"),
+                    cashboxId = c.optLong("cashboxId", 1L),
+                    cashboxName = c.optString("cashboxName"),
+                    type = c.optString("type", "IN"),
+                    category = c.optString("category"),
+                    amount = c.optLong("amount"),
+                    description = c.optString("description"),
+                    referenceNo = c.optString("referenceNo"),
+                    operatorName = c.optString("operatorName"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val sales = readTable("sales") { c ->
+                SaleEntity(
+                    id = c.optLong("id"),
+                    invoiceNo = c.optString("invoiceNo"),
+                    queueNumber = c.optString("queueNumber", "A-001"),
+                    customerId = c.optLongOrNull("customerId"),
+                    customerName = c.optString("customerName", "Pelanggan Umum"),
+                    customerPhone = c.optString("customerPhone"),
+                    priceLevelName = c.optString("priceLevelName", "Umum"),
+                    discountPackageName = c.optString("discountPackageName"),
+                    subtotal = c.optLong("subtotal"),
+                    discountAmount = c.optLong("discountAmount"),
+                    taxAmount = c.optLong("taxAmount"),
+                    total = c.optLong("total"),
+                    paidAmount = c.optLong("paidAmount"),
+                    changeAmount = c.optLong("changeAmount"),
+                    paymentMethod = c.optString("paymentMethod", "TUNAI"),
+                    cashboxId = c.optLong("cashboxId", 1L),
+                    operatorName = c.optString("operatorName"),
+                    status = c.optString("status", "SELESAI"),
+                    notes = c.optString("notes"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val saleItems = readTable("sale_items") { c ->
+                SaleItemEntity(
+                    id = c.optLong("id"),
+                    saleId = c.optLong("saleId"),
+                    productId = c.optLong("productId"),
+                    productName = c.optString("productName"),
+                    barcode = c.optString("barcode"),
+                    qty = c.optInt("qty"),
+                    returnedQty = c.optInt("returnedQty"),
+                    unitPrice = c.optLong("unitPrice"),
+                    costPrice = c.optLong("costPrice"),
+                    subtotal = c.optLong("subtotal")
+                )
+            }
+            val purchases = readTable("purchases") { c ->
+                PurchaseEntity(
+                    id = c.optLong("id"),
+                    invoiceNo = c.optString("invoiceNo"),
+                    supplierId = c.optLongOrNull("supplierId"),
+                    supplierName = c.optString("supplierName"),
+                    total = c.optLong("total"),
+                    paidAmount = c.optLong("paidAmount"),
+                    paymentMethod = c.optString("paymentMethod", "TUNAI"),
+                    cashboxId = c.optLong("cashboxId", 1L),
+                    operatorName = c.optString("operatorName"),
+                    status = c.optString("status", "SELESAI"),
+                    notes = c.optString("notes"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val purchaseItems = readTable("purchase_items") { c ->
+                PurchaseItemEntity(
+                    id = c.optLong("id"),
+                    purchaseId = c.optLong("purchaseId"),
+                    productId = c.optLong("productId"),
+                    productName = c.optString("productName"),
+                    qty = c.optInt("qty"),
+                    returnedQty = c.optInt("returnedQty"),
+                    buyPrice = c.optLong("buyPrice"),
+                    subtotal = c.optLong("subtotal")
+                )
+            }
+            val returns = readTable("returns") { c ->
+                ReturnRecordEntity(
+                    id = c.optLong("id"),
+                    returnNo = c.optString("returnNo"),
+                    type = c.optString("type", "SALE_RETURN"),
+                    refInvoiceNo = c.optString("refInvoiceNo"),
+                    refId = c.optLong("refId"),
+                    partnerName = c.optString("partnerName"),
+                    totalRefund = c.optLong("totalRefund"),
+                    cashboxId = c.optLong("cashboxId", 1L),
+                    reason = c.optString("reason"),
+                    operatorName = c.optString("operatorName"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val debtsReceivables = readTable("debts_receivables") { c ->
+                DebtReceivableEntity(
+                    id = c.optLong("id"),
+                    type = c.optString("type", "PIUTANG"),
+                    partnerId = c.optLongOrNull("partnerId"),
+                    partnerName = c.optString("partnerName"),
+                    partnerPhone = c.optString("partnerPhone"),
+                    refInvoiceNo = c.optString("refInvoiceNo"),
+                    totalAmount = c.optLong("totalAmount"),
+                    paidAmount = c.optLong("paidAmount"),
+                    dueDate = c.optLong("dueDate"),
+                    status = c.optString("status", "BELUM_LUNAS"),
+                    notes = c.optString("notes"),
+                    timestamp = c.optLong("timestamp", System.currentTimeMillis())
+                )
+            }
+            val storeSettings = readTable("store_settings") { c ->
+                val defaults = StoreSettingsEntity()
+                StoreSettingsEntity(
+                    id = c.optInt("id", 1),
+                    storeName = c.optString("storeName", defaults.storeName),
+                    tagline = c.optString("tagline", defaults.tagline),
+                    phone = c.optString("phone", defaults.phone),
+                    email = c.optString("email", defaults.email),
+                    address = c.optString("address", defaults.address),
+                    city = c.optString("city", defaults.city),
+                    postalCode = c.optString("postalCode", defaults.postalCode),
+                    latitude = c.optString("latitude"),
+                    longitude = c.optString("longitude"),
+                    taxPercent = c.optDouble("taxPercent", defaults.taxPercent),
+                    queuePrefix = c.optString("queuePrefix", defaults.queuePrefix),
+                    lastQueueDate = c.optString("lastQueueDate"),
+                    currentQueueNumber = c.optInt("currentQueueNumber"),
+                    autoResetQueueDaily = c.optBool("autoResetQueueDaily", defaults.autoResetQueueDaily),
+                    storeLogoPath = c.optString("storeLogoPath"),
+                    receiptLogoPath = c.optString("receiptLogoPath"),
+                    signaturePath = c.optString("signaturePath"),
+                    printerName = c.optString("printerName"),
+                    printerAddress = c.optString("printerAddress"),
+                    paperWidthMm = c.optInt("paperWidthMm", defaults.paperWidthMm),
+                    autoPrintReceipt = c.optBool("autoPrintReceipt", defaults.autoPrintReceipt),
+                    receiptFooter = c.optString("receiptFooter", defaults.receiptFooter),
+                    themeMode = c.optString("themeMode", defaults.themeMode),
+                    posLayoutMode = c.optString("posLayoutMode", defaults.posLayoutMode),
+                    compactMode = c.optBool("compactMode", defaults.compactMode),
+                    visibleMenuKeys = c.optString("visibleMenuKeys", defaults.visibleMenuKeys),
+                    ownerMenuKeys = c.optString("ownerMenuKeys", defaults.ownerMenuKeys),
+                    adminMenuKeys = c.optString("adminMenuKeys", defaults.adminMenuKeys),
+                    kasirMenuKeys = c.optString("kasirMenuKeys", defaults.kasirMenuKeys),
+                    termsText = c.optString("termsText", defaults.termsText),
+                    uploadEndpointUrl = c.optString("uploadEndpointUrl"),
+                    currentOperatorId = c.optLong("currentOperatorId")
+                )
+            }.firstOrNull()
+
+            LanFullStateSnapshot(
+                categories = categories,
+                priceLevels = priceLevels,
+                productPrices = productPrices,
+                products = products,
+                discountPackages = discountPackages,
+                stockMovements = stockMovements,
+                customers = customers,
+                suppliers = suppliers,
+                operators = operators,
+                cashboxes = cashboxes,
+                cashFlows = cashFlows,
+                sales = sales,
+                saleItems = saleItems,
+                purchases = purchases,
+                purchaseItems = purchaseItems,
+                returns = returns,
+                debtsReceivables = debtsReceivables,
+                storeSettings = storeSettings
+            )
+        }
+    }
+
+    private fun Cursor.optString(col: String, default: String = ""): String {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) default else getString(idx) ?: default
+    }
+
+    private fun Cursor.optLong(col: String, default: Long = 0L): Long {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) default else getLong(idx)
+    }
+
+    private fun Cursor.optLongOrNull(col: String): Long? {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) null else getLong(idx)
+    }
+
+    private fun Cursor.optInt(col: String, default: Int = 0): Int {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) default else getInt(idx)
+    }
+
+    private fun Cursor.optDouble(col: String, default: Double = 0.0): Double {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) default else getDouble(idx)
+    }
+
+    private fun Cursor.optBool(col: String, default: Boolean = false): Boolean {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) default else getInt(idx) != 0
     }
 
     suspend fun restorePreviewToLocalPosDatabase(context: Context): Result<String> = withContext(Dispatchers.IO) {
