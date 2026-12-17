@@ -379,4 +379,47 @@ class ExampleUnitTest {
     )
     assertEquals(102L, byName?.id)
   }
+
+  @Test
+  fun salesReportAggregator_sortsPerNotaByQueueNumberDescending() {
+    val now = System.currentTimeMillis()
+    val sales = listOf(
+      SaleEntity(
+        id = 1L, invoiceNo = "INV-1", queueNumber = "A-002", customerId = null,
+        customerName = "Umum", subtotal = 10000L, discountAmount = 0L, taxAmount = 0L,
+        total = 10000L, paidAmount = 10000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = now + 3000L
+      ),
+      SaleEntity(
+        id = 2L, invoiceNo = "INV-2", queueNumber = "A-010", customerId = null,
+        customerName = "Umum", subtotal = 10000L, discountAmount = 0L, taxAmount = 0L,
+        total = 10000L, paidAmount = 10000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = now + 1000L
+      ),
+      SaleEntity(
+        id = 3L, invoiceNo = "INV-3", queueNumber = "A-100", customerId = null,
+        customerName = "Umum", subtotal = 10000L, discountAmount = 0L, taxAmount = 0L,
+        total = 10000L, paidAmount = 10000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = now
+      ),
+      SaleEntity(
+        id = 4L, invoiceNo = "INV-4", queueNumber = "A-001", customerId = null,
+        customerName = "Umum", subtotal = 10000L, discountAmount = 0L, taxAmount = 0L,
+        total = 10000L, paidAmount = 10000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = now + 5000L
+      )
+    )
+
+    val sorted = com.kasirkupos.ui.screens.SalesReportAggregator.sortByQueueNumberDesc(sales)
+    assertEquals(listOf("A-100", "A-010", "A-002", "A-001"), sorted.map { it.queueNumber })
+
+    val snapshot = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = emptyList(),
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.HARI_INI,
+      query = "",
+      referenceTimeMs = now
+    )
+    assertEquals(listOf("A-100", "A-010", "A-002", "A-001"), snapshot.filteredSales.map { it.queueNumber })
+  }
 }

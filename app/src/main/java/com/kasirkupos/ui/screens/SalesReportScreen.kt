@@ -67,6 +67,26 @@ data class SalesReportSnapshot(
 )
 
 object SalesReportAggregator {
+    fun extractQueueSequenceNumber(queueNumber: String): Long {
+        val trimmed = queueNumber.trim()
+        if (trimmed.isEmpty()) return -1L
+        val afterDashDigits = trimmed.substringAfterLast('-', trimmed).filter { it.isDigit() }
+        if (afterDashDigits.isNotEmpty()) {
+            return afterDashDigits.toLongOrNull() ?: -1L
+        }
+        val allDigits = trimmed.filter { it.isDigit() }
+        return allDigits.toLongOrNull() ?: -1L
+    }
+
+    val queueNumberDescComparator: Comparator<SaleEntity> =
+        compareByDescending<SaleEntity> { extractQueueSequenceNumber(it.queueNumber) }
+            .thenByDescending { it.queueNumber.trim().uppercase() }
+            .thenByDescending { it.timestamp }
+            .thenByDescending { it.id }
+
+    fun sortByQueueNumberDesc(sales: List<SaleEntity>): List<SaleEntity> =
+        sales.sortedWith(queueNumberDescComparator)
+
     fun build(
         sales: List<SaleEntity>,
         saleItems: List<SaleItemEntity>,
@@ -89,11 +109,12 @@ object SalesReportAggregator {
         val itemsBySaleAll = saleItems.groupBy { it.saleId }
         val q = query.trim().lowercase()
 
-        val filteredSales = if (q.isEmpty()) {
+        val filteredUnsorted = if (q.isEmpty()) {
             periodSales
         } else {
             periodSales.filter { sale ->
                 val saleMatches = sale.invoiceNo.lowercase().contains(q) ||
+                    sale.queueNumber.lowercase().contains(q) ||
                     sale.customerName.lowercase().contains(q) ||
                     sale.operatorName.lowercase().contains(q)
                 val itemMatches = itemsBySaleAll[sale.id].orEmpty().any {
@@ -102,6 +123,7 @@ object SalesReportAggregator {
                 saleMatches || itemMatches
             }
         }
+        val filteredSales = sortByQueueNumberDesc(filteredUnsorted)
 
         val filteredSaleIds = filteredSales.map { it.id }.toHashSet()
         val matchingItems = saleItems.filter { item ->
@@ -110,6 +132,7 @@ object SalesReportAggregator {
             val sale = filteredSales.firstOrNull { it.id == item.saleId }
             val saleMatches = sale != null && (
                 sale.invoiceNo.lowercase().contains(q) ||
+                    sale.queueNumber.lowercase().contains(q) ||
                     sale.customerName.lowercase().contains(q) ||
                     sale.operatorName.lowercase().contains(q)
                 )

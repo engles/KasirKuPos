@@ -48,7 +48,9 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
 
     val todaySales = remember(sales, todayKey) {
-        sales.filter { formatDayKey(it.timestamp) == todayKey }
+        SalesReportAggregator.sortByQueueNumberDesc(
+            sales.filter { formatDayKey(it.timestamp) == todayKey }
+        )
     }
     val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
     val todayExpenses = remember(cashFlows, todayKey) {
