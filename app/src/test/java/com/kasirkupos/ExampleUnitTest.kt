@@ -58,11 +58,16 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun kasirRole_cannotEditCashflow() {
+  fun kasirRole_cannotEditCashflowOrProducts() {
     assertFalse(PosViewModel.canRoleEditCashflow("KASIR"))
     assertFalse(PosViewModel.canRoleEditCashflow("kasir"))
     assertTrue(PosViewModel.canRoleEditCashflow("OWNER"))
     assertTrue(PosViewModel.canRoleEditCashflow("ADMIN"))
+    assertFalse(PosViewModel.canRoleEditProducts("KASIR"))
+    assertFalse(PosViewModel.canRoleEditProducts("kasir"))
+    assertTrue(PosViewModel.canRoleEditProducts("OWNER"))
+    assertTrue(PosViewModel.canRoleEditProducts("ADMIN"))
+    assertTrue(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.DATA_PRODUK.menuKey))
     assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.PENGELUARAN_UMUM.menuKey))
     assertFalse(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.PEMINDAHAN_SALDO.menuKey))
   }

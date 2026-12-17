@@ -98,7 +98,8 @@ fun KategoriProdukScreen(viewModel: PosViewModel) {
 fun DataProdukScreen(viewModel: PosViewModel) {
     val products by viewModel.products.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
+    val isKasir = !PosViewModel.canRoleEditProducts(currentOperator?.role)
 
     var query by remember { mutableStateOf("") }
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
@@ -113,20 +114,41 @@ fun DataProdukScreen(viewModel: PosViewModel) {
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         SectionHeader(
             title = "Data Produk (${filtered.size})",
-            subtitle = "Kelola daftar barang, harga, dan stok",
-            action = {
-                Button(
-                    onClick = { editingProduct = null; showForm = true },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("add_product_fab")
+            subtitle = if (isKasir) "Daftar barang, harga, dan stok (Mode Baca)" else "Kelola daftar barang, harga, dan stok",
+            action = if (!isKasir) {
+                {
+                    Button(
+                        onClick = { editingProduct = null; showForm = true },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("add_product_fab")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tambah Produk")
+                    }
+                }
+            } else null
+        )
+        if (isKasir) {
+            Spacer(Modifier.height(8.dp))
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Tambah Produk")
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Mode baca saja: User Kasir tidak dapat menambah, mengubah, atau menghapus data produk.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
-        )
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = query,
@@ -138,7 +160,11 @@ fun DataProdukScreen(viewModel: PosViewModel) {
         )
         Spacer(Modifier.height(10.dp))
         if (filtered.isEmpty()) {
-            EmptyStateView(Icons.Default.Inventory2, "Belum Ada Produk", "Tambahkan produk pertama Anda menggunakan tombol Tambah Produk.")
+            EmptyStateView(
+                Icons.Default.Inventory2,
+                "Belum Ada Produk",
+                if (isKasir) "Belum ada data produk yang tersedia." else "Tambahkan produk pertama Anda menggunakan tombol Tambah Produk."
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -153,14 +179,20 @@ fun DataProdukScreen(viewModel: PosViewModel) {
                                 Text(prod.name, fontWeight = FontWeight.Bold)
                                 Text("$catName • Barcode: ${prod.barcode.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    "Beli: ${formatRupiah(prod.buyPrice)} | Jual: ${formatRupiah(prod.sellPrice)} | Stok: ${prod.stock} ${prod.unit}",
+                                    if (isKasir) {
+                                        "Jual: ${formatRupiah(prod.sellPrice)} | Stok: ${prod.stock} ${prod.unit}"
+                                    } else {
+                                        "Beli: ${formatRupiah(prod.buyPrice)} | Jual: ${formatRupiah(prod.sellPrice)} | Stok: ${prod.stock} ${prod.unit}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontFamily = JetBrainsMonoFamily
                                 )
                             }
-                            Row {
-                                IconButton(onClick = { editingProduct = prod; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
-                                IconButton(onClick = { scope.launch { viewModel.repo.deleteProduct(prod) } }) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = MaterialTheme.colorScheme.error) }
+                            if (!isKasir) {
+                                Row {
+                                    IconButton(onClick = { editingProduct = prod; showForm = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
+                                    IconButton(onClick = { viewModel.deleteProduct(prod) }) { Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = MaterialTheme.colorScheme.error) }
+                                }
                             }
                         }
                     }
@@ -169,7 +201,7 @@ fun DataProdukScreen(viewModel: PosViewModel) {
         }
     }
 
-    if (showForm) {
+    if (showForm && !isKasir) {
         var name by remember(editingProduct) { mutableStateOf(editingProduct?.name ?: "") }
         var barcode by remember(editingProduct) { mutableStateOf(editingProduct?.barcode ?: "") }
         var sku by remember(editingProduct) { mutableStateOf(editingProduct?.sku ?: "") }
@@ -228,7 +260,7 @@ fun DataProdukScreen(viewModel: PosViewModel) {
                             minStock = minStock.toIntOrNull() ?: 5,
                             unit = unit.ifBlank { "Pcs" }
                         )
-                        scope.launch { viewModel.repo.saveProduct(item) }
+                        viewModel.saveProduct(item)
                         showForm = false
                     }
                 }) { Text("Simpan") }

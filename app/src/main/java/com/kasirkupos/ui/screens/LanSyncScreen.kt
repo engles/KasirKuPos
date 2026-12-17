@@ -1,10 +1,16 @@
 package com.kasirkupos.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -63,6 +69,25 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
 
     LaunchedEffect(Unit) {
         viewModel.refreshLanNetworkInfo()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.startLanServer(
+            uiState.config.copy(
+                role = role,
+                serverName = serverName,
+                serverPort = serverPortText.trim().toIntOrNull()?.takeIf { LanSyncManager.isValidPort(it) }
+                    ?: LanSyncManager.DEFAULT_PORT,
+                lanToken = lanToken,
+                autoStartServer = autoStartServer,
+                clientTargetUrl = clientTargetUrl,
+                autoSyncAllMenusRealtime = autoSyncAllMenusRealtime,
+                autoSendSalesToServer = autoSendSales,
+                autoPullFromServerOnStart = autoPullStart
+            )
+        )
     }
 
     fun buildConfig(overrideRole: LanDeviceRole = role): LanSyncConfig {
@@ -480,7 +505,7 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                                 color = SuccessGreen
                                             )
                                             Text(
-                                                text = "Perubahan di menu mana pun pada Server atau Client otomatis tersinkron tanpa restart.",
+                                                text = "Perubahan di menu mana pun otomatis tersinkron & Server tetap berjalan meski aplikasi ditutup.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -543,6 +568,13 @@ fun JaringanLokalScreen(viewModel: PosViewModel) {
                                     onClick = {
                                         if (uiState.isServerRunning) {
                                             viewModel.stopLanServer()
+                                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS
+                                            ) != PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                         } else {
                                             viewModel.startLanServer(buildConfig())
                                         }

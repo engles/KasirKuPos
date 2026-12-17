@@ -13,8 +13,9 @@ import com.kasirkupos.util.BluetoothPrinterDevice
 import com.kasirkupos.util.BluetoothPrinterManager
 import com.kasirkupos.util.DiscoveredLanServer
 import com.kasirkupos.util.LanDeviceRole
-import com.kasirkupos.util.LanHttpServer
 import com.kasirkupos.util.LanServerPingSummary
+import com.kasirkupos.util.LanServerRuntime
+import com.kasirkupos.util.LanServerService
 import com.kasirkupos.util.LanSyncConfig
 import com.kasirkupos.util.LanSyncManager
 import com.kasirkupos.util.LocalDatabaseSummary
@@ -158,7 +159,6 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _lanSyncState = MutableStateFlow(LanSyncUiState())
     val lanSyncState: StateFlow<LanSyncUiState> = _lanSyncState.asStateFlow()
 
-    private var lanServer: LanHttpServer? = null
     private var lanRealtimeJob: Job? = null
 
     private val _restartAppRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -201,6 +201,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             if (!suppressAutoUpload &&
                 serverSyncSuppressionCount.get() == 0 &&
+                !LanServerRuntime.isSuppressionActive() &&
                 now >= suppressObserverUntilMs &&
                 _isInitialized.value
             ) {
@@ -233,7 +234,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
             val skipLanPull = LanSyncManager.consumeSkipNextAutoPull(ctx)
             val lanCfg = _lanSyncState.value.config
-            if (lanCfg.role == LanDeviceRole.SERVER && lanCfg.autoStartServer) {
+            if (lanCfg.role == LanDeviceRole.SERVER &&
+                (lanCfg.autoStartServer || LanSyncManager.isServerKeepAliveEnabled(ctx) || LanServerRuntime.isRunning())
+            ) {
                 startLanServerInternal(lanCfg, silent = true)
             } else if (!skipLanPull &&
                 lanCfg.role == LanDeviceRole.CLIENT &&
@@ -268,6 +271,49 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             restartLanRealtimeSyncLoopIfNeeded()
         }
 
+        viewModelScope.launch {
+            storeSettings.collect { settings ->
+                LanServerRuntime.updateCachedStoreName(settings.storeName)
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                LanServerRuntime.isServerRunning,
+                LanServerRuntime.serverRevision,
+                LanServerRuntime.serverLogs
+            ) { running, rev, logs ->
+                Triple(running, rev, logs)
+            }.collect { (running, rev, logs) ->
+                _lanSyncState.update { cur ->
+                    val nextRevision = if (cur.config.role == LanDeviceRole.SERVER || running) {
+                        maxOf(rev, cur.serverRevision)
+                    } else {
+                        cur.serverRevision
+                    }
+                    cur.copy(
+                        isServerRunning = running,
+                        serverRevision = nextRevision,
+                        serverLogs = logs
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            LanServerRuntime.databaseReplacedEvents.collect {
+                suppressAutoUpload = true
+                _lanSyncState.update {
+                    it.copy(
+                        statusMessage = "Database Server diperbarui oleh Client, memuat ulang...",
+                        isError = false
+                    )
+                }
+                emitMessage("Database Server diperbarui oleh Client, memuat ulang...")
+                _restartAppRequired.tryEmit(Unit)
+            }
+        }
+
         @OptIn(FlowPreview::class)
         viewModelScope.launch {
             autoUploadSignals
@@ -291,7 +337,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         lanRealtimeJob?.cancel()
         runCatching { db.invalidationTracker.removeObserver(dbInvalidationObserver) }
-        runCatching { lanServer?.stop() }
+        // Intentionally keep LanServerRuntime and LanServerService running in the background when UI closes.
     }
 
     fun emitMessage(msg: String) {
@@ -605,6 +651,30 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             val opName = currentOperator.value?.name ?: "Admin"
             repo.processPurchaseReturn(purchase, returnMap, cashboxId, reason, opName)
             emitMessage("Retur pembelian ${purchase.invoiceNo} diproses")
+        }
+    }
+
+    fun canEditProducts(): Boolean = canRoleEditProducts(currentOperator.value?.role)
+
+    fun saveProduct(product: ProductEntity) {
+        if (!canEditProducts()) {
+            emitMessage("Akses ditolak: User Kasir tidak dapat mengubah data produk")
+            return
+        }
+        viewModelScope.launch {
+            repo.saveProduct(product)
+            emitMessage("Produk ${product.name} disimpan")
+        }
+    }
+
+    fun deleteProduct(product: ProductEntity) {
+        if (!canEditProducts()) {
+            emitMessage("Akses ditolak: User Kasir tidak dapat menghapus data produk")
+            return
+        }
+        viewModelScope.launch {
+            repo.deleteProduct(product)
+            emitMessage("Produk ${product.name} dihapus")
         }
     }
 
@@ -1054,8 +1124,10 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val ips = LanSyncManager.getLocalIpv4Addresses()
         _lanSyncState.value = LanSyncUiState(
             config = cfg,
-            isServerRunning = lanServer?.isRunning == true,
-            localIps = ips
+            isServerRunning = LanServerRuntime.isRunning(),
+            serverRevision = LanServerRuntime.serverRevision.value,
+            localIps = ips,
+            serverLogs = LanServerRuntime.serverLogs.value
         )
     }
 
@@ -1065,77 +1137,32 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             _lanSyncState.update {
                 it.copy(
                     localIps = ips,
-                    isServerRunning = lanServer?.isRunning == true
+                    isServerRunning = LanServerRuntime.isRunning(),
+                    serverRevision = LanServerRuntime.serverRevision.value
                 )
             }
         }
     }
 
-    private fun appendServerLog(entry: String) {
-        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
-        _lanSyncState.update { cur ->
-            cur.copy(serverLogs = (listOf("[$stamp] $entry") + cur.serverLogs).take(30))
-        }
-    }
-
-    private fun ensureLanServerInstance(): LanHttpServer {
-        return lanServer ?: LanHttpServer(
-            context = getApplication(),
-            getStoreName = { storeSettings.value.storeName },
-            onExportState = { repo.exportFullLanState() },
-            onApplyPartialSync = { changedTables, snapshot ->
-                serverSyncSuppressionCount.incrementAndGet()
-                try {
-                    repo.applyPartialLanSyncFromClient(changedTables, snapshot)
-                } finally {
-                    suppressObserverUntilMs = System.currentTimeMillis() + 300L
-                    serverSyncSuppressionCount.decrementAndGet()
-                }
-            },
-            onAllocateQueueNumber = { repo.reserveNextQueueNumber() },
-            onImportSales = { incoming ->
-                serverSyncSuppressionCount.incrementAndGet()
-                try {
-                    repo.importSyncedSalesFromLan(incoming)
-                } finally {
-                    suppressObserverUntilMs = System.currentTimeMillis() + 300L
-                    serverSyncSuppressionCount.decrementAndGet()
-                }
-            },
-            onDatabaseReplacedByClient = {
-                suppressAutoUpload = true
-                if (_pythonAnywhereState.value.config.autoRestoreOnStart) {
-                    PythonAnywhereSqliteManager.setSkipNextAutoRestore(getApplication(), true)
-                }
-                _lanSyncState.update {
-                    it.copy(
-                        statusMessage = "Database Server diperbarui oleh Client, memuat ulang...",
-                        isError = false
-                    )
-                }
-                emitMessage("Database Server diperbarui oleh Client, memuat ulang...")
-                _restartAppRequired.tryEmit(Unit)
-            },
-            onActivityLog = { logMsg -> appendServerLog(logMsg) }
-        ).also { lanServer = it }
-    }
-
     private fun startLanServerInternal(config: LanSyncConfig, silent: Boolean) {
-        val saved = LanSyncManager.saveConfig(getApplication(), config.copy(role = LanDeviceRole.SERVER))
-        val server = ensureLanServerInstance()
-        val result = server.start(saved.serverPort, saved.lanToken, saved.serverName)
+        val ctx = getApplication<Application>()
+        val saved = LanSyncManager.saveConfig(ctx, config.copy(role = LanDeviceRole.SERVER))
+        LanServerRuntime.updateCachedStoreName(storeSettings.value.storeName)
+        LanSyncManager.setServerKeepAliveEnabled(ctx, true)
+        val result = LanServerRuntime.startServer(ctx, saved)
         val ips = LanSyncManager.getLocalIpv4Addresses()
         result.onSuccess { port ->
+            runCatching { LanServerService.startForegroundService(ctx) }
             val msg = if (ips.isNotEmpty()) {
-                "Server LAN aktif di ${ips.first()}:$port"
+                "Server LAN aktif di ${ips.first()}:$port (berjalan di latar belakang)"
             } else {
-                "Server LAN aktif di port $port"
+                "Server LAN aktif di port $port (berjalan di latar belakang)"
             }
             _lanSyncState.update {
                 it.copy(
                     config = saved,
                     isServerRunning = true,
-                    serverRevision = server.currentRevision,
+                    serverRevision = LanServerRuntime.serverRevision.value,
                     localIps = ips,
                     statusMessage = msg,
                     isError = false
@@ -1143,6 +1170,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!silent) emitMessage(msg)
         }.onFailure { err ->
+            LanSyncManager.setServerKeepAliveEnabled(ctx, false)
             val msg = err.message ?: "Gagal menjalankan Server LAN"
             _lanSyncState.update {
                 it.copy(
@@ -1158,15 +1186,18 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveLanConfig(config: LanSyncConfig) {
-        val saved = LanSyncManager.saveConfig(getApplication(), config)
-        if (saved.role != LanDeviceRole.SERVER && lanServer?.isRunning == true) {
-            lanServer?.stop()
-            appendServerLog("Server LAN dihentikan (beralih ke mode ${saved.role.title})")
+        val ctx = getApplication<Application>()
+        val saved = LanSyncManager.saveConfig(ctx, config)
+        if (saved.role != LanDeviceRole.SERVER &&
+            (LanServerRuntime.isRunning() || LanSyncManager.isServerKeepAliveEnabled(ctx))
+        ) {
+            LanServerService.stopService(ctx)
+            LanServerRuntime.appendLog("Server LAN dihentikan (beralih ke mode ${saved.role.title})")
         }
         _lanSyncState.update {
             it.copy(
                 config = saved,
-                isServerRunning = lanServer?.isRunning == true,
+                isServerRunning = LanServerRuntime.isRunning(),
                 statusMessage = "Pengaturan LAN (${saved.role.title}) disimpan",
                 isError = false
             )
@@ -1182,8 +1213,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopLanServer() {
-        lanServer?.stop()
-        appendServerLog("Server LAN dihentikan oleh operator")
+        val ctx = getApplication<Application>()
+        LanServerService.stopService(ctx)
+        LanServerRuntime.appendLog("Server LAN dihentikan oleh operator")
         _lanSyncState.update {
             it.copy(
                 isServerRunning = false,
@@ -1197,7 +1229,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun regenerateLanToken(config: LanSyncConfig) {
         val newToken = LanSyncManager.generateSecureToken()
         val saved = LanSyncManager.saveConfig(getApplication(), config.copy(lanToken = newToken))
-        if (lanServer?.isRunning == true && saved.role == LanDeviceRole.SERVER) {
+        if (LanServerRuntime.isRunning() && saved.role == LanDeviceRole.SERVER) {
             viewModelScope.launch(Dispatchers.IO) {
                 startLanServerInternal(saved, silent = true)
             }
@@ -1635,14 +1667,14 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun handleLocalChangeForLanRealtime() {
         val cfg = _lanSyncState.value.config
-        if (cfg.role == LanDeviceRole.SERVER && lanServer?.isRunning == true) {
+        if (cfg.role == LanDeviceRole.SERVER && LanServerRuntime.isRunning()) {
             val tablesToPush = synchronized(pendingLanTablesLock) {
                 if (pendingLanTables.isEmpty()) emptySet()
                 else pendingLanTables.toSet().also { pendingLanTables.clear() }
             }
             if (tablesToPush.isEmpty()) return
-            val newRev = lanServer?.notifyLocalDataChanged() ?: 0L
-            appendServerLog("Perubahan lokal (${tablesToPush.joinToString()}) -> siaran Rev #$newRev")
+            val newRev = LanServerRuntime.notifyLocalDataChanged()
+            LanServerRuntime.appendLog("Perubahan lokal (${tablesToPush.joinToString()}) -> siaran Rev #$newRev")
             _lanSyncState.update { it.copy(serverRevision = newRev) }
             return
         }
@@ -1662,6 +1694,9 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        fun canRoleEditProducts(role: String?): Boolean =
+            !role.equals("KASIR", ignoreCase = true)
+
         fun canRoleEditCashflow(role: String?): Boolean =
             !role.equals("KASIR", ignoreCase = true)
 

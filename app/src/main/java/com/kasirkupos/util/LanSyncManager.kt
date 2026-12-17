@@ -97,6 +97,7 @@ object LanSyncManager {
     private const val KEY_LAST_SYNC_NOTE = "last_sync_note"
     private const val KEY_SKIP_NEXT_AUTO_PULL = "skip_next_lan_auto_pull"
     private const val KEY_PENDING_SALE_INVOICES = "pending_lan_sale_invoices"
+    private const val KEY_SERVER_KEEP_ALIVE = "server_keep_alive"
 
     private const val TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val REQUIRED_TABLES = setOf("products", "sales", "cashboxes", "operators", "store_settings")
@@ -237,6 +238,17 @@ object LanSyncManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PENDING_SALE_INVOICES, JSONArray(remaining).toString())
             .apply()
+    }
+
+    fun setServerKeepAliveEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SERVER_KEEP_ALIVE, enabled)
+            .apply()
+    }
+
+    fun isServerKeepAliveEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SERVER_KEEP_ALIVE, false)
     }
 
     fun isValidPort(port: Int): Boolean = port in 1024..65535
