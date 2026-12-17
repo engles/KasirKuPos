@@ -17,6 +17,7 @@ import com.kasirkupos.util.PythonAnywhereMode
 import com.kasirkupos.util.PythonAnywhereSqliteManager
 import com.kasirkupos.util.ReceiptPdfHelper
 import com.kasirkupos.util.ReceiptShareHelper
+import com.kasirkupos.util.ReportPdfHelper
 import com.kasirkupos.util.formatReceiptFooterTimestamp
 import com.kasirkupos.util.formatRupiah
 import com.kasirkupos.util.normalizePhoneForWhatsApp
@@ -427,5 +428,54 @@ class ExampleUnitTest {
       referenceTimeMs = now
     )
     assertEquals(listOf("A-100", "A-010", "A-002", "A-001"), snapshot.filteredSales.map { it.queueNumber })
+  }
+
+  @Test
+  fun reportPdfHelper_buildsDailyAndSalesMetricsRespectingRoleVisibility() {
+    val kasirDaily = ReportPdfHelper.buildDailySummaryMetrics(
+      totalOmzet = 150000L,
+      todayExpenses = 25000L,
+      salesCount = 3,
+      totalHutang = 10000L,
+      totalPiutang = 20000L,
+      totalCost = 90000L,
+      totalProfit = 60000L,
+      showCostAndProfit = false
+    )
+    assertEquals(6, kasirDaily.size)
+    assertFalse(kasirDaily.any { it.label.contains("Harga Beli") || it.label.contains("Laba") })
+
+    val ownerDaily = ReportPdfHelper.buildDailySummaryMetrics(
+      totalOmzet = 150000L,
+      todayExpenses = 25000L,
+      salesCount = 3,
+      totalHutang = 10000L,
+      totalPiutang = 20000L,
+      totalCost = 90000L,
+      totalProfit = 60000L,
+      showCostAndProfit = true
+    )
+    assertEquals(8, ownerDaily.size)
+    assertTrue(ownerDaily.any { it.label == "Total Harga Beli" })
+    assertTrue(ownerDaily.any { it.label == "Total Laba Penjualan" })
+
+    val snapshot = com.kasirkupos.ui.screens.SalesReportSnapshot(
+      filteredSales = emptyList(),
+      itemsBySale = emptyMap(),
+      itemSummaries = emptyList(),
+      topSellingProducts = emptyList(),
+      totalRevenue = 200000L,
+      totalCost = 120000L,
+      totalProfit = 80000L,
+      totalNetQty = 10
+    )
+    val kasirSales = ReportPdfHelper.buildSalesSummaryMetrics(snapshot, showCostAndProfit = false)
+    assertEquals(2, kasirSales.size)
+    assertFalse(kasirSales.any { it.label.contains("Harga Beli") || it.label.contains("Laba") })
+
+    val ownerSales = ReportPdfHelper.buildSalesSummaryMetrics(snapshot, showCostAndProfit = true)
+    assertEquals(4, ownerSales.size)
+    assertTrue(ownerSales.any { it.label == "Total Harga Beli" })
+    assertTrue(ownerSales.any { it.label == "Total Laba" })
   }
 }

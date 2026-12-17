@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,12 +40,15 @@ import java.util.Locale
 
 @Composable
 fun LaporanHarianScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val debtsReceivables by viewModel.debtsReceivables.collectAsStateWithLifecycle()
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
+    val operatorName = currentOperator?.name ?: "Kasir"
     val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
 
     val todaySales = remember(sales, todayKey) {
@@ -73,6 +77,63 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     ) {
         item {
             SectionHeader("Laporan Harian", "Ringkasan hari ini ($todayKey)")
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        ReportPdfHelper.printDailyReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            todayKey = todayKey,
+                            todaySales = todaySales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            todayExpenses = todayExpenses,
+                            totalHutang = totalHutang,
+                            totalPiutang = totalPiutang,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("daily_report_print_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Print Report PDF")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        ReportPdfHelper.shareDailyReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            todayKey = todayKey,
+                            todaySales = todaySales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            todayExpenses = todayExpenses,
+                            totalHutang = totalHutang,
+                            totalPiutang = totalPiutang,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("daily_report_share_pdf_btn")
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bagikan PDF")
+                }
+            }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

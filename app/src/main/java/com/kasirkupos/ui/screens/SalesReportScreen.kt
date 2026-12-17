@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +30,7 @@ import com.kasirkupos.ui.theme.DangerRed
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
 import com.kasirkupos.ui.theme.SuccessGreen
 import com.kasirkupos.ui.viewmodel.PosViewModel
+import com.kasirkupos.util.ReportPdfHelper
 import com.kasirkupos.util.formatDayKey
 import com.kasirkupos.util.formatMonthKey
 import com.kasirkupos.util.formatRupiah
@@ -202,11 +204,14 @@ object SalesReportAggregator {
 
 @Composable
 fun LaporanPenjualanScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
 
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
+    val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedPeriod by remember { mutableStateOf(SalesReportPeriod.HARI_INI) }
     var searchQuery by remember { mutableStateOf("") }
@@ -237,6 +242,56 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                     "Rincian penjualan per item & produk paling banyak terjual"
                 }
             )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        ReportPdfHelper.printSalesReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            period = selectedPeriod,
+                            searchQuery = searchQuery,
+                            snapshot = snapshot,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("sales_report_print_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Print Report PDF")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        ReportPdfHelper.shareSalesReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            period = selectedPeriod,
+                            searchQuery = searchQuery,
+                            snapshot = snapshot,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("sales_report_share_pdf_btn")
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bagikan PDF")
+                }
+            }
         }
 
         item {
