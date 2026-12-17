@@ -86,6 +86,10 @@ def create_app() -> Flask:
     def index():
         return render_template("index.html")
 
+    @app.get("/web")
+    def indexweb():
+        return render_template("index.html")
+
     @app.post("/api/auth/login")
     def web_login():
         expected_token = (os.environ.get("KASIRKU_API_TOKEN") or "").strip()
