@@ -1,17 +1,19 @@
 """Flask backend server for KasirKu POS (SQLite sync, explorer, and POS REST API)."""
 
+import hmac
 import logging
 import os
 import tempfile
 from typing import Optional
 
 from dotenv import load_dotenv
-from flask import Flask, after_this_request, jsonify, request, send_file
+from flask import Flask, after_this_request, jsonify, render_template, request, send_file, session
 
 import db as pos_db
 from security import is_bearer_authorized, resolve_confined_path
 
 load_dotenv()
+load_dotenv(os.path.join('/home/kasirkupos/backend/','.env'))
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, "data", "kasirku_pos.db")
@@ -40,7 +42,12 @@ def resolve_database_path() -> str:
 
 
 def create_app() -> Flask:
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder="templates")
+    app.secret_key = (
+        os.environ.get("FLASK_SECRET_KEY")
+        or os.environ.get("KASIRKU_API_TOKEN")
+        or "kasirku-pythonanywhere-secret-key"
+    )
     app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB max SQLite upload
 
     @app.after_request
@@ -52,7 +59,7 @@ def create_app() -> Flask:
 
     @app.before_request
     def verify_api_auth():
-        if not request.path.startswith("/api/"):
+        if not request.path.startswith("/api/") or request.path == "/api/auth/login":
             return None
         expected_token = (os.environ.get("KASIRKU_API_TOKEN") or "").strip()
         if not expected_token:
@@ -66,12 +73,35 @@ def create_app() -> Flask:
                 503,
             )
         auth_header = request.headers.get("Authorization", "")
-        if not is_bearer_authorized(auth_header, expected_token):
-            return jsonify({"ok": False, "error": "Unauthorized"}), 401
-        return None
+        if is_bearer_authorized(auth_header, expected_token):
+            return None
+        if session.get("kasirku_authenticated") is True:
+            return None
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
 
     def db_path() -> str:
         return resolve_database_path()
+
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    @app.post("/api/auth/login")
+    def web_login():
+        expected_token = (os.environ.get("KASIRKU_API_TOKEN") or "").strip()
+        if not expected_token:
+            return jsonify({"ok": False, "error": "KASIRKU_API_TOKEN belum dikonfigurasi pada server"}), 503
+        payload = request.get_json(silent=True) or {}
+        provided = str(payload.get("token", "")).strip()
+        if provided and hmac.compare_digest(provided.encode("utf-8"), expected_token.encode("utf-8")):
+            session["kasirku_authenticated"] = True
+            return jsonify({"ok": True})
+        return jsonify({"ok": False, "error": "Token tidak valid"}), 401
+
+    @app.post("/api/auth/logout")
+    def web_logout():
+        session.clear()
+        return jsonify({"ok": True})
 
     @app.get("/health")
     def healthcheck():

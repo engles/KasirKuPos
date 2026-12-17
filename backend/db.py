@@ -115,8 +115,6 @@ def replace_database_atomically(db_path: str, uploaded_tmp_path: str) -> List[st
     except OSError as err:
         if err.errno != errno.EXDEV:
             raise
-        # Source and destination are on different filesystems (e.g. /tmp -> /home);
-        # copy into a temporary file on the destination filesystem first, then atomic-replace.
         fd, same_fs_tmp = tempfile.mkstemp(prefix=".kasirku_swap_", suffix=".db", dir=parent or ".")
         os.close(fd)
         try:
@@ -345,7 +343,8 @@ def create_sale_transaction(db_path: str, payload: Dict[str, Any]) -> Dict[str, 
             auto_reset = bool(settings_row["autoResetQueueDaily"]) if settings_row else True
             cur_q = int(settings_row["currentQueueNumber"]) if settings_row else 0
             next_q = 1 if (auto_reset and last_date != today_str) else cur_q + 1
-            queue_no = f"{queue_prefix}{next_q:03d}"
+            queue_no = f"{queue_prefix}-{next_q:03d}"
+            #queue_no = f"{queue_prefix}{next_q:03d}"
 
             cashbox_row = conn.execute("SELECT * FROM cashboxes WHERE id = ?", (cashbox_id,)).fetchone()
             if cashbox_row is None:
@@ -385,7 +384,7 @@ def create_sale_transaction(db_path: str, payload: Dict[str, Any]) -> Dict[str, 
             change_amount = max(0, paid_amount - total)
             is_tempo = payment_method == "TEMPO" or paid_amount < total
             status = "TEMPO" if is_tempo else "SELESAI"
-            invoice_no = f"INV-{datetime.now().strftime('%Y%m%d%H%M%S')}-{next_q:03d}"
+            invoice_no = f"INV-{datetime.now().strftime('%y%m%d%H%M%S')}-{next_q:03d}"
 
             sale_cur = conn.execute(
                 """
