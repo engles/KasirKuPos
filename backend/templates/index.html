@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Favicon SVG dari logo K (#0B6E4F) -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%230B6E4F'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='Inter, system-ui, -apple-system, sans-serif' font-size='18' font-weight='700'%3EK%3C/text%3E%3C/svg%3E"
+  />
   <title>KasirKu POS — Web Panel</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -23,10 +29,35 @@
       }
     };
   </script>
-  <style>
+  <style id="dynamicPrintStyle">
+    #receiptPrintSheet {
+      display: none;
+    }
+    @page {
+      size: 58mm auto;
+      margin: 2mm;
+    }
     @media print {
-      .no-print { display: none !important; }
-      body { background: #ffffff !important; }
+      body > :not(#receiptPrintSheet) {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #receiptPrintSheet {
+        display: block !important;
+        width: 54mm !important;
+        max-width: 54mm !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+        color: #000000 !important;
+        background: #ffffff !important;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+        font-size: 10px !important;
+        line-height: 1.35 !important;
+      }
     }
   </style>
 </head>
@@ -322,7 +353,7 @@
     <!-- TAB 7: SETTINGS -->
     <div id="tab-settings" class="tab-panel hidden">
       <form onsubmit="saveStoreSettings(event)" class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-        <h2 class="md:col-span-2 font-bold text-base mb-1">Pengaturan Toko</h2>
+        <h2 class="md:col-span-2 font-bold text-base mb-1">Pengaturan Toko &amp; Kertas Struk</h2>
         <div>
           <label class="text-xs text-slate-500 block mb-1">Nama Toko</label>
           <input id="cfgStoreName" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
@@ -344,10 +375,18 @@
           <input id="cfgQueuePrefix" type="text" maxlength="5" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
         </div>
         <div>
+          <label class="text-xs text-slate-500 block mb-1">Ukuran Kertas Struk</label>
+          <select id="cfgPaperWidthMm" onchange="applyReceiptPaperSize(Number(this.value))" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+            <option value="58">Thermal 58 mm (Struk Kecil)</option>
+            <option value="80">Thermal 80 mm (Struk Standar)</option>
+            <option value="210">A4 / Kertas Lebar (210 mm)</option>
+          </select>
+        </div>
+        <div>
           <label class="text-xs text-slate-500 block mb-1">Footer Struk</label>
           <input id="cfgReceiptFooter" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
         </div>
-        <div class="md:col-span-2">
+        <div>
           <label class="text-xs text-slate-500 block mb-1">Alamat</label>
           <input id="cfgAddress" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
         </div>
@@ -425,16 +464,32 @@
     </form>
   </div>
 
-  <!-- Receipt / Sale Detail Modal -->
-  <div id="saleDetailModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl text-sm">
-      <div id="receiptContent" class="space-y-2 font-mono text-xs"></div>
-      <div class="flex justify-end gap-2 pt-2 no-print">
-        <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium">Cetak Struk</button>
+  <!-- Receipt Preview Modal (Screen Only) -->
+  <div id="saleDetailModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
+    <div id="receiptCard" class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl text-sm">
+      <div class="flex items-center justify-between text-[11px] text-slate-500 border-b border-slate-100 pb-1.5">
+        <span>Preview Struk (<strong id="receiptPaperBadge">58 mm</strong>)</span>
+      </div>
+      <div id="receiptModalBody" class="space-y-2 font-mono text-xs"></div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="printReceiptWithPaperSize()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium">Cetak Struk</button>
         <button onclick="closeModal('saleDetailModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Tutup</button>
       </div>
     </div>
   </div>
+
+  <!-- Dedicated Receipt Print Layout (Isolated Print Sheet, Never Mixed with Sales History) -->
+  <section id="receiptPrintSheet" aria-hidden="true">
+    <div id="receiptPrintStoreHeader" style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+      <div id="printStoreName" style="font-weight:700;font-size:1.15em;">KasirKu POS</div>
+      <div id="printStoreAddress" style="font-size:0.9em;"></div>
+      <div id="printStorePhone" style="font-size:0.9em;"></div>
+    </div>
+    <div id="receiptPrintMeta" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;font-size:0.92em;"></div>
+    <div id="receiptPrintItems" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;"></div>
+    <div id="receiptPrintTotals" style="margin-bottom:6px;"></div>
+    <div id="receiptPrintFooter" style="text-align:center;border-top:1px dashed #000;padding-top:6px;font-size:0.92em;"></div>
+  </section>
 
   <script>
     const state = {
@@ -445,10 +500,89 @@
       customers: [],
       cashboxes: [],
       cart: [],
-      taxPercent: 0
+      taxPercent: 0,
+      paperWidthMm: Number(localStorage.getItem('kasirku_paper_width_mm') || 58),
+      storeName: 'KasirKu POS',
+      storeAddress: '',
+      storePhone: '',
+      receiptFooter: 'Terima kasih telah berbelanja!'
     };
 
     const fmtRp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+
+    function formatTxDateTime(ts) {
+      const parsed = Number(ts);
+      const dt = Number.isFinite(parsed) && parsed > 0 ? new Date(parsed) : new Date();
+      return dt.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+
+    function applyReceiptPaperSize(widthMm) {
+      const normalized = [58, 80, 210].includes(Number(widthMm)) ? Number(widthMm) : 58;
+      state.paperWidthMm = normalized;
+      localStorage.setItem('kasirku_paper_width_mm', String(normalized));
+
+      const badge = document.getElementById('receiptPaperBadge');
+      if (badge) badge.textContent = `${normalized} mm`;
+
+      const selectEl = document.getElementById('cfgPaperWidthMm');
+      if (selectEl) selectEl.value = String(normalized);
+
+      const printPageSize = normalized === 210 ? '210mm auto' : `${normalized}mm auto`;
+      const printableWidthMm = normalized === 210 ? 196 : Math.max(48, normalized - 4);
+      const fontSizePx = normalized === 58 ? '10px' : (normalized === 80 ? '11px' : '12px');
+      const cardMaxWidth = normalized === 210 ? 'max-w-2xl' : (normalized === 80 ? 'max-w-lg' : 'max-w-xs');
+      const card = document.getElementById('receiptCard');
+      if (card) {
+        card.className = `bg-white rounded-xl ${cardMaxWidth} w-full p-5 space-y-3 shadow-xl text-sm`;
+      }
+
+      const styleEl = document.getElementById('dynamicPrintStyle');
+      if (styleEl) {
+        styleEl.textContent = `
+          #receiptPrintSheet {
+            display: none;
+          }
+          @page {
+            size: ${printPageSize};
+            margin: 2mm;
+          }
+          @media print {
+            body > :not(#receiptPrintSheet) {
+              display: none !important;
+            }
+            body {
+              background: #ffffff !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+            #receiptPrintSheet {
+              display: block !important;
+              width: ${printableWidthMm}mm !important;
+              max-width: ${printableWidthMm}mm !important;
+              margin: 0 auto !important;
+              padding: 0 !important;
+              color: #000000 !important;
+              background: #ffffff !important;
+              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+              font-size: ${fontSizePx} !important;
+              line-height: 1.35 !important;
+            }
+          }
+        `;
+      }
+    }
+
+    function printReceiptWithPaperSize() {
+      applyReceiptPaperSize(state.paperWidthMm);
+      window.print();
+    }
 
     function showToast(msg, isError = false) {
       const el = document.getElementById('toastBox');
@@ -559,6 +693,7 @@
     }
 
     async function refreshAll() {
+      applyReceiptPaperSize(state.paperWidthMm);
       try {
         const [sumRes, prodRes, catRes, custRes, boxRes, setRes] = await Promise.all([
           apiFetch('/api/dashboard/summary'),
@@ -583,9 +718,18 @@
 
         const cfg = setRes.settings || {};
         state.taxPercent = Number(cfg.taxPercent || 0);
-        document.getElementById('taxPctLabel').textContent = state.taxPercent;
-        if (cfg.storeName) document.getElementById('headerStoreName').textContent = cfg.storeName;
+        if (cfg.paperWidthMm) {
+          applyReceiptPaperSize(Number(cfg.paperWidthMm));
+        }
+        if (cfg.storeName) {
+          state.storeName = cfg.storeName;
+          document.getElementById('headerStoreName').textContent = cfg.storeName;
+        }
         if (cfg.tagline) document.getElementById('headerTagline').textContent = cfg.tagline;
+        if (cfg.address !== undefined) state.storeAddress = cfg.address || '';
+        if (cfg.phone !== undefined) state.storePhone = cfg.phone || '';
+        if (cfg.receiptFooter !== undefined) state.receiptFooter = cfg.receiptFooter || '';
+        document.getElementById('taxPctLabel').textContent = state.taxPercent;
 
         populateSelects();
         renderPosProducts();
@@ -861,7 +1005,10 @@
         const tbody = document.getElementById('salesTableBody');
         tbody.innerHTML = (res.sales || []).map((s) => `
           <tr>
-            <td class="py-2.5 px-3"><div class="font-semibold">${s.invoiceNo}</div><div class="text-xs text-slate-400">Antrean ${s.queueNumber}</div></td>
+            <td class="py-2.5 px-3">
+              <div class="font-semibold">${s.invoiceNo}</div>
+              <div class="text-xs text-slate-400">Antrean ${s.queueNumber} &bull; ${formatTxDateTime(s.timestamp)}</div>
+            </td>
             <td class="py-2.5 px-3">${s.customerName}</td>
             <td class="py-2.5 px-3 text-xs">${s.paymentMethod}</td>
             <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs ${s.status === 'SELESAI' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${s.status}</span></td>
@@ -883,23 +1030,69 @@
       }
     }
 
-    function showSaleReceipt(sale) {
-      const itemsHtml = (sale.items || []).map((i) =>
-        `<div class="flex justify-between"><span>${i.productName} x${i.qty}</span><span>${fmtRp(i.subtotal)}</span></div>`
-      ).join('');
-      document.getElementById('receiptContent').innerHTML = `
-        <div class="text-center border-b border-dashed pb-2">
-          <div class="font-bold text-sm">${document.getElementById('headerStoreName').textContent}</div>
-          <div>${sale.invoiceNo} | No. ${sale.queueNumber}</div>
-          <div>Pelanggan: ${sale.customerName}</div>
+    function buildReceiptMarkup(sale) {
+      const storeTitle = state.storeName || document.getElementById('headerStoreName').textContent || 'KasirKu POS';
+      const txDateTime = formatTxDateTime(sale.timestamp);
+      const itemsRows = (sale.items || []).map((i) => `
+        <div style="margin-bottom:4px;">
+          <div style="font-weight:600;">${i.productName}</div>
+          <div style="display:flex;justify-content:space-between;gap:6px;">
+            <span>${i.qty} x ${fmtRp(i.unitPrice)}</span>
+            <span style="white-space:nowrap;">${fmtRp(i.subtotal)}</span>
+          </div>
         </div>
-        <div class="space-y-1 border-b border-dashed py-2">${itemsHtml}</div>
-        <div class="space-y-1 pt-1">
-          <div class="flex justify-between font-bold text-sm"><span>TOTAL</span><span>${fmtRp(sale.total)}</span></div>
-          <div class="flex justify-between"><span>Bayar (${sale.paymentMethod})</span><span>${fmtRp(sale.paidAmount)}</span></div>
-          <div class="flex justify-between"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
-        </div>
+      `).join('');
+
+      const metaHtml = `
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Tanggal</span><span style="text-align:right;">${txDateTime}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>No. Inv</span><span>${sale.invoiceNo}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Antrean</span><span>${sale.queueNumber}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Pelanggan</span><span>${sale.customerName}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Kasir</span><span>${sale.operatorName || 'Kasir'}</span></div>
       `;
+
+      const totalsHtml = `
+        <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${fmtRp(sale.subtotal ?? sale.total)}</span></div>
+        ${Number(sale.discountAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Diskon</span><span>-${fmtRp(sale.discountAmount)}</span></div>` : ''}
+        ${Number(sale.taxAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Pajak</span><span>${fmtRp(sale.taxAmount)}</span></div>` : ''}
+        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:1.1em;border-top:1px dashed #000;padding-top:4px;margin-top:4px;"><span>TOTAL</span><span>${fmtRp(sale.total)}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Bayar (${sale.paymentMethod})</span><span>${fmtRp(sale.paidAmount)}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
+      `;
+
+      return { storeTitle, metaHtml, itemsRows, totalsHtml };
+    }
+
+    function showSaleReceipt(sale) {
+      applyReceiptPaperSize(state.paperWidthMm);
+      const { storeTitle, metaHtml, itemsRows, totalsHtml } = buildReceiptMarkup(sale);
+
+      // Update dedicated isolated print sheet (#receiptPrintSheet)
+      document.getElementById('printStoreName').textContent = storeTitle;
+      const addrEl = document.getElementById('printStoreAddress');
+      addrEl.textContent = state.storeAddress || '';
+      addrEl.style.display = state.storeAddress ? 'block' : 'none';
+      const phoneEl = document.getElementById('printStorePhone');
+      phoneEl.textContent = state.storePhone ? `Telp: ${state.storePhone}` : '';
+      phoneEl.style.display = state.storePhone ? 'block' : 'none';
+
+      document.getElementById('receiptPrintMeta').innerHTML = metaHtml;
+      document.getElementById('receiptPrintItems').innerHTML = itemsRows || '<div>-</div>';
+      document.getElementById('receiptPrintTotals').innerHTML = totalsHtml;
+      document.getElementById('receiptPrintFooter').textContent = state.receiptFooter || 'Terima kasih telah berbelanja!';
+
+      // Update screen modal preview (#receiptModalBody)
+      document.getElementById('receiptModalBody').innerHTML = `
+        <div class="text-center border-b border-dashed pb-2">
+          <div class="font-bold text-sm">${storeTitle}</div>
+          ${state.storeAddress ? `<div class="text-[11px] text-slate-500">${state.storeAddress}</div>` : ''}
+        </div>
+        <div class="border-b border-dashed py-2 space-y-0.5">${metaHtml}</div>
+        <div class="border-b border-dashed py-2">${itemsRows || '<div>-</div>'}</div>
+        <div class="pt-1 space-y-0.5">${totalsHtml}</div>
+        <div class="text-center border-t border-dashed pt-2 text-[11px] text-slate-500">${state.receiptFooter || ''}</div>
+      `;
+
       openModal('saleDetailModal');
     }
 
@@ -1037,6 +1230,9 @@
         document.getElementById('cfgPhone').value = s.phone || '';
         document.getElementById('cfgTaxPercent').value = s.taxPercent ?? 0;
         document.getElementById('cfgQueuePrefix').value = s.queuePrefix || 'A';
+        const pw = [58, 80, 210].includes(Number(s.paperWidthMm)) ? Number(s.paperWidthMm) : state.paperWidthMm;
+        document.getElementById('cfgPaperWidthMm').value = String(pw);
+        applyReceiptPaperSize(pw);
         document.getElementById('cfgReceiptFooter').value = s.receiptFooter || '';
         document.getElementById('cfgAddress').value = s.address || '';
       } catch (err) {
@@ -1046,24 +1242,28 @@
 
     async function saveStoreSettings(e) {
       e.preventDefault();
+      const paperWidthMm = Number(document.getElementById('cfgPaperWidthMm').value || 58);
       const payload = {
         storeName: document.getElementById('cfgStoreName').value.trim(),
         tagline: document.getElementById('cfgTagline').value.trim(),
         phone: document.getElementById('cfgPhone').value.trim(),
         taxPercent: Number(document.getElementById('cfgTaxPercent').value || 0),
         queuePrefix: document.getElementById('cfgQueuePrefix').value.trim() || 'A',
+        paperWidthMm,
         receiptFooter: document.getElementById('cfgReceiptFooter').value.trim(),
         address: document.getElementById('cfgAddress').value.trim()
       };
       try {
         await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
+        applyReceiptPaperSize(paperWidthMm);
         await refreshAll();
-        showToast('Pengaturan toko disimpan');
+        showToast(`Pengaturan toko & kertas struk (${paperWidthMm} mm) disimpan`);
       } catch (err) {
         showToast(err.message, true);
       }
     }
 
+    applyReceiptPaperSize(state.paperWidthMm);
     refreshAll();
   </script>
 </body>
