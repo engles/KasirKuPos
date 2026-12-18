@@ -42,9 +42,19 @@
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
   <!-- Top Bar -->
   <header class="bg-brand-800 text-white shadow-sm no-print sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-full mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-brand-600 flex items-center justify-center font-bold text-lg shadow-xs">K</div>
+        <button
+          type="button"
+          onclick="toggleReportSidebar()"
+          class="lg:hidden p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+          aria-label="Buka menu laporan"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <div class="w-9 h-9 rounded-xl bg-brand-600 flex items-center justify-center font-bold text-lg shadow-xs shrink-0">K</div>
         <div>
           <h1 id="topStoreName" class="font-bold text-base leading-tight">KasirKu POS</h1>
           <p id="topStoreTagline" class="text-xs text-emerald-200">Web Panel Informasi Toko &amp; Laporan Usaha</p>
@@ -69,79 +79,144 @@
         </button>
       </div>
     </div>
-
-    <!-- Separated Page Navigation -->
-    <nav class="bg-brand-900/60 border-t border-white/10">
-      <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto text-sm">
-        <a href="/laporan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_report == 'summary' else 'border-transparent text-emerald-100 hover:text-white' }}">Ringkasan / Summary</a>
-        <a href="/laporan/informasi" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_report == 'info' else 'border-transparent text-emerald-100 hover:text-white' }}">Informasi Toko &amp; Sistem</a>
-        <a href="/laporan/penjualan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_report == 'sales' else 'border-transparent text-emerald-100 hover:text-white' }}">Laporan Penjualan &amp; Laba</a>
-        <a href="/laporan/nota" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_report == 'invoices' else 'border-transparent text-emerald-100 hover:text-white' }}">Laporan Per Nota</a>
-      </div>
-    </nav>
   </header>
-
-  <!-- Print-only Header -->
-  <div class="print-only max-w-7xl w-full mx-auto px-4 pt-4 pb-3 border-b-2 border-brand-700 mb-4">
-    <div class="flex items-start justify-between">
-      <div>
-        <h1 id="printStoreName" class="text-xl font-bold text-slate-900">KasirKu POS</h1>
-        <p id="printStoreMeta" class="text-xs text-slate-600"></p>
-      </div>
-      <div class="text-right">
-        <div class="text-sm font-bold text-brand-700">{% block print_title %}LAPORAN INFORMASI &amp; PENJUALAN{% endblock %}</div>
-        <div id="printReportMeta" class="text-xs text-slate-500"></div>
-      </div>
-    </div>
-  </div>
 
   <!-- Toast -->
   <div id="toastBox" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print"></div>
 
-  {% if show_period_filter %}
-  <!-- Filter & Period Controls -->
-  <section class="max-w-7xl w-full mx-auto px-4 pt-4 no-print">
-    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">Periode:</span>
-        <button type="button" onclick="selectPeriod('hari_ini')" data-period="hari_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-brand-700 text-white">Hari Ini</button>
-        <button type="button" onclick="selectPeriod('bulan_ini')" data-period="bulan_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Bulan Ini</button>
-        <button type="button" onclick="selectPeriod('tahun_ini')" data-period="tahun_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Tahun Ini</button>
-        <button type="button" onclick="selectPeriod('semua')" data-period="semua" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Semua</button>
-        <button type="button" onclick="selectPeriod('kustom')" data-period="kustom" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Tanggal Kustom</button>
-      </div>
+  <!-- Body Shell: Sidebar + Report Content -->
+  <div class="flex-1 flex relative">
+    <div
+      id="reportSidebarBackdrop"
+      onclick="toggleReportSidebar(false)"
+      class="fixed inset-0 bg-slate-900/40 z-30 hidden lg:hidden no-print"
+    ></div>
 
-      <div id="customDateWrap" class="hidden flex-wrap items-center gap-2 text-xs">
-        <input id="filterStartDate" type="date" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-        <span class="text-slate-400">s/d</span>
-        <input id="filterEndDate" type="date" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-        <button type="button" onclick="reloadReportView()" class="px-3 py-1.5 rounded-lg bg-brand-700 text-white font-semibold">Terapkan</button>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <input id="reportSearch" type="text" oninput="debounceReloadReport()" placeholder="Cari barang, no nota, antrean, kasir..." class="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600" />
-        <button type="button" onclick="reloadReportView()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 shrink-0">Muat Ulang</button>
-      </div>
-    </div>
-  </section>
-  {% endif %}
-
-  <!-- Main Content -->
-  <main class="max-w-7xl w-full mx-auto px-4 py-4 space-y-6 flex-1">
-    <div id="authNotice" class="hidden rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 no-print">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p class="font-bold text-sm">Autentikasi Diperlukan</p>
-          <p class="text-xs text-amber-800 mt-0.5">Masukkan <code class="font-semibold">KASIRKU_API_TOKEN</code> untuk memuat informasi toko dan laporan dari server Flask.</p>
+    <aside
+      id="reportSidebar"
+      class="no-print fixed lg:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out flex flex-col justify-between shrink-0"
+    >
+      <div class="p-3 space-y-5 overflow-y-auto">
+        <div class="px-2 pt-1 flex items-center justify-between lg:hidden">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Menu Laporan</span>
+          <button type="button" onclick="toggleReportSidebar(false)" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">✕</button>
         </div>
-        <button type="button" onclick="openAuthModal()" class="px-4 py-2 rounded-xl bg-amber-900 text-white text-xs font-semibold hover:bg-amber-800">
-          Masukkan Token
+
+        <nav class="space-y-1" aria-label="Navigasi Laporan">
+          <div class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Informasi &amp; Laporan</div>
+
+          <a href="/laporan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_report == 'summary' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+            </svg>
+            <span>Ringkasan / Summary</span>
+          </a>
+
+          <a href="/laporan/informasi" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_report == 'info' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Informasi Toko &amp; Sistem</span>
+          </a>
+
+          <a href="/laporan/penjualan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_report == 'sales' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+            </svg>
+            <span>Laporan Penjualan &amp; Laba</span>
+          </a>
+
+          <a href="/laporan/nota" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_report == 'invoices' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            <span>Laporan Per Nota</span>
+          </a>
+        </nav>
+
+        <nav class="space-y-1 pt-3 border-t border-slate-100" aria-label="Pintasan Panel Kasir">
+          <div class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Panel Kasir</div>
+          <a href="/" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-100 transition">
+            <span>← Kasir / POS</span>
+          </a>
+          <a href="/ringkasan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-100 transition">
+            <span>Summary Kasir</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 text-xs text-slate-500">
+        <button
+          type="button"
+          onclick="reloadReportView(); toggleReportSidebar(false);"
+          class="w-full py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition flex items-center justify-center gap-1.5"
+        >
+          <span>Muat Ulang Laporan</span>
         </button>
       </div>
-    </div>
+    </aside>
 
-    {% block content %}{% endblock %}
-  </main>
+    <div class="flex-1 min-w-0 flex flex-col">
+      <!-- Print-only Header -->
+      <div class="print-only max-w-7xl w-full mx-auto px-4 pt-4 pb-3 border-b-2 border-brand-700 mb-4">
+        <div class="flex items-start justify-between">
+          <div>
+            <h1 id="printStoreName" class="text-xl font-bold text-slate-900">KasirKu POS</h1>
+            <p id="printStoreMeta" class="text-xs text-slate-600"></p>
+          </div>
+          <div class="text-right">
+            <div class="text-sm font-bold text-brand-700">{% block print_title %}LAPORAN INFORMASI &amp; PENJUALAN{% endblock %}</div>
+            <div id="printReportMeta" class="text-xs text-slate-500"></div>
+          </div>
+        </div>
+      </div>
+
+      {% if show_period_filter %}
+      <!-- Filter & Period Controls -->
+      <section class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 no-print">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">Periode:</span>
+            <button type="button" onclick="selectPeriod('hari_ini')" data-period="hari_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-brand-700 text-white">Hari Ini</button>
+            <button type="button" onclick="selectPeriod('bulan_ini')" data-period="bulan_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Bulan Ini</button>
+            <button type="button" onclick="selectPeriod('tahun_ini')" data-period="tahun_ini" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Tahun Ini</button>
+            <button type="button" onclick="selectPeriod('semua')" data-period="semua" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Semua</button>
+            <button type="button" onclick="selectPeriod('kustom')" data-period="kustom" class="period-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Tanggal Kustom</button>
+          </div>
+
+          <div id="customDateWrap" class="hidden flex-wrap items-center gap-2 text-xs">
+            <input id="filterStartDate" type="date" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+            <span class="text-slate-400">s/d</span>
+            <input id="filterEndDate" type="date" class="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+            <button type="button" onclick="reloadReportView()" class="px-3 py-1.5 rounded-lg bg-brand-700 text-white font-semibold">Terapkan</button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input id="reportSearch" type="text" oninput="debounceReloadReport()" placeholder="Cari barang, no nota, antrean, kasir..." class="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600" />
+            <button type="button" onclick="reloadReportView()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 shrink-0">Muat Ulang</button>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+
+      <!-- Main Content -->
+      <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 space-y-6 flex-1">
+        <div id="authNotice" class="hidden rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 no-print">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p class="font-bold text-sm">Autentikasi Diperlukan</p>
+              <p class="text-xs text-amber-800 mt-0.5">Masukkan <code class="font-semibold">KASIRKU_API_TOKEN</code> untuk memuat informasi toko dan laporan dari server Flask.</p>
+            </div>
+            <button type="button" onclick="openAuthModal()" class="px-4 py-2 rounded-xl bg-amber-900 text-white text-xs font-semibold hover:bg-amber-800">
+              Masukkan Token
+            </button>
+          </div>
+        </div>
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
 
   <!-- Auth Modal -->
   <div id="authModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
@@ -397,6 +472,16 @@
       } catch (err) {
         showToast(err.message, true);
       }
+    }
+
+    function toggleReportSidebar(forceOpen) {
+      const sidebar = document.getElementById('reportSidebar');
+      const backdrop = document.getElementById('reportSidebarBackdrop');
+      if (!sidebar || !backdrop) return;
+      const isClosed = sidebar.classList.contains('-translate-x-full');
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isClosed;
+      sidebar.classList.toggle('-translate-x-full', !shouldOpen);
+      backdrop.classList.toggle('hidden', !shouldOpen);
     }
   </script>
   {% block scripts %}{% endblock %}

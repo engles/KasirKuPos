@@ -62,10 +62,20 @@
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
   <!-- Top Bar -->
-  <header class="bg-brand-800 text-white shadow-sm no-print">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <header class="bg-brand-800 text-white shadow-sm no-print sticky top-0 z-30">
+    <div class="max-w-full mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold text-lg">K</div>
+        <button
+          type="button"
+          onclick="togglePanelSidebar()"
+          class="lg:hidden p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+          aria-label="Buka menu sidebar"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold text-lg shrink-0">K</div>
         <div>
           <h1 id="headerStoreName" class="font-bold text-base leading-tight">KasirKu POS</h1>
           <p id="headerTagline" class="text-xs text-emerald-200">{% block subtitle %}Web Panel Kasir &amp; Sinkronisasi SQLite{% endblock %}</p>
@@ -84,30 +94,126 @@
         </button>
       </div>
     </div>
-
-    <!-- Separated Page Navigation -->
-    <nav class="bg-brand-900/60 border-t border-white/10">
-      <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto text-sm">
-        <a href="/ringkasan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'summary' else 'border-transparent text-emerald-100 hover:text-white' }}">Summary</a>
-        <a href="/" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'pos' else 'border-transparent text-emerald-100 hover:text-white' }}">Kasir / POS</a>
-        <a href="/produk" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'products' else 'border-transparent text-emerald-100 hover:text-white' }}">Produk &amp; Stok</a>
-        <a href="/penjualan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'sales' else 'border-transparent text-emerald-100 hover:text-white' }}">Riwayat Penjualan</a>
-        <a href="/hutang" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'debts' else 'border-transparent text-emerald-100 hover:text-white' }}">Hutang &amp; Piutang</a>
-        <a href="/kas" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'cashbox' else 'border-transparent text-emerald-100 hover:text-white' }}">Kas &amp; Arus Uang</a>
-        <a href="/sqlite" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'sqlite' else 'border-transparent text-emerald-100 hover:text-white' }}">SQLite Explorer</a>
-        <a href="/pengaturan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'settings' else 'border-transparent text-emerald-100 hover:text-white' }}">Pengaturan Toko</a>
-        <a href="/laporan" class="px-4 py-2.5 font-semibold border-b-2 border-transparent text-amber-200 hover:text-white whitespace-nowrap">Informasi &amp; Laporan ↗</a>
-      </div>
-    </nav>
   </header>
 
   <!-- Toast Banner -->
   <div id="toastBox" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print"></div>
 
-  <!-- Main Content -->
-  <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">
-    {% block content %}{% endblock %}
-  </main>
+  <!-- Body Shell: Sidebar + Content -->
+  <div class="flex-1 flex relative">
+    <div
+      id="panelSidebarBackdrop"
+      onclick="togglePanelSidebar(false)"
+      class="fixed inset-0 bg-slate-900/40 z-30 hidden lg:hidden no-print"
+    ></div>
+
+    <aside
+      id="panelSidebar"
+      class="no-print fixed lg:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out flex flex-col justify-between shrink-0"
+    >
+      <div class="p-3 space-y-5 overflow-y-auto">
+        <div class="px-2 pt-1 flex items-center justify-between lg:hidden">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Menu Navigasi</span>
+          <button type="button" onclick="togglePanelSidebar(false)" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">✕</button>
+        </div>
+
+        <nav class="space-y-1" aria-label="Navigasi Panel Kasir">
+          <div class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Operasional</div>
+
+          <a href="/ringkasan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'summary' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+            </svg>
+            <span>Summary</span>
+          </a>
+
+          <a href="/" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'pos' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            <span>Kasir / POS</span>
+          </a>
+
+          <a href="/produk" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'products' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+            </svg>
+            <span>Produk &amp; Stok</span>
+          </a>
+
+          <a href="/penjualan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'sales' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            <span>Riwayat Penjualan</span>
+          </a>
+
+          <a href="/hutang" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'debts' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            <span>Hutang &amp; Piutang</span>
+          </a>
+
+          <a href="/kas" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'cashbox' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Kas &amp; Arus Uang</span>
+          </a>
+        </nav>
+
+        <nav class="space-y-1 pt-3 border-t border-slate-100" aria-label="Sistem dan Laporan">
+          <div class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Sistem &amp; Laporan</div>
+
+          <a href="/sqlite" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'sqlite' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+            </svg>
+            <span>SQLite Explorer</span>
+          </a>
+
+          <a href="/pengaturan" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition {{ 'bg-brand-800 text-white shadow-xs' if active_page == 'settings' else 'text-slate-700 hover:bg-slate-100' }}">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <span>Pengaturan Toko</span>
+          </a>
+
+          <a href="/laporan" class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold bg-emerald-50 text-brand-800 hover:bg-emerald-100 border border-emerald-200 transition">
+            <span class="flex items-center gap-3">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              <span>Informasi &amp; Laporan</span>
+            </span>
+            <span class="text-xs">↗</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 text-xs text-slate-500">
+        <button
+          type="button"
+          onclick="if (typeof window.initPage === 'function') window.initPage(); togglePanelSidebar(false);"
+          class="w-full py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition flex items-center justify-center gap-1.5"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>Muat Ulang Data</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 min-w-0 p-4 sm:p-6">
+      <div class="max-w-7xl mx-auto">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
 
   <!-- Auth / Connection Modal -->
   <div id="authModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
@@ -427,6 +533,16 @@
       } catch (_) {}
       setConnectedBadge(false, 'Keluar');
       showToast('Sesi ditutup');
+    }
+
+    function togglePanelSidebar(forceOpen) {
+      const sidebar = document.getElementById('panelSidebar');
+      const backdrop = document.getElementById('panelSidebarBackdrop');
+      if (!sidebar || !backdrop) return;
+      const isClosed = sidebar.classList.contains('-translate-x-full');
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isClosed;
+      sidebar.classList.toggle('-translate-x-full', !shouldOpen);
+      backdrop.classList.toggle('hidden', !shouldOpen);
     }
 
     applyReceiptPaperSize(panelState.paperWidthMm);

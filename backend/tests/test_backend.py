@@ -234,6 +234,7 @@ class BackendSecurityAndDbTests(unittest.TestCase):
                 return fp.read()
 
         panel_base = read_tpl("_panel_base.html")
+        self.assertIn('id="panelSidebar"', panel_base)
         self.assertNotIn('id="statRevenue"', panel_base)
         self.assertNotIn('id="kpiRevenue"', panel_base)
 
@@ -255,6 +256,7 @@ class BackendSecurityAndDbTests(unittest.TestCase):
             self.assertNotIn('id="statRevenue"', content)
 
         reports_base = read_tpl("_reports_base.html")
+        self.assertIn('id="reportSidebar"', reports_base)
         self.assertNotIn('id="sec-kpi"', reports_base)
         self.assertNotIn('id="kpiRevenue"', reports_base)
 
