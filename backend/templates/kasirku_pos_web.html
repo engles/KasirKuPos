@@ -1184,13 +1184,13 @@
             <span id="rec-customer" class="font-medium text-slate-800">-</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-500">Kasir / Bayar:</span>
+            <span class="text-slate-500">Kasir :</span>
             <span id="rec-operator-pay" class="text-slate-700">-</span>
           </div>
-          <div class="flex justify-between">
+          <!-- div class="flex justify-between">
             <span class="text-slate-500">Status:</span>
             <span id="rec-status" class="font-semibold text-slate-900">-</span>
-          </div>
+          </div -->
         </div>
 
         <div id="rec-items-list" class="space-y-2 border-b border-dashed border-slate-300 pb-2.5 text-xs"></div>
@@ -2387,8 +2387,9 @@ CORS(app, resources={r"/api/*": {"origins": "*"}, r"/health": {"origins": "*"}})
       document.getElementById('rec-invoice-no').textContent = sale.invoiceNo || '-';
       document.getElementById('rec-timestamp').textContent = formatTimestamp(sale.timestamp);
       document.getElementById('rec-customer').textContent = sale.customerName || 'Pelanggan Umum';
-      document.getElementById('rec-operator-pay').textContent = `${sale.operatorName || 'Kasir'} • ${sale.paymentMethod || '-'}`;
-      document.getElementById('rec-status').textContent = sale.status || '-';
+      //document.getElementById('rec-operator-pay').textContent = `${sale.operatorName || 'Kasir'} • ${sale.paymentMethod || '-'}`;
+      document.getElementById('rec-operator-pay').textContent = sale.operatorName || 'Kasir';
+      //document.getElementById('rec-status').textContent = sale.status || '-';
 
       const items = sale.items || [];
       const itemsEl = document.getElementById('rec-items-list');
