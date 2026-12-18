@@ -1,1271 +1,289 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Favicon SVG dari logo K (#0B6E4F) -->
-  <link
-    rel="icon"
-    type="image/svg+xml"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%230B6E4F'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='Inter, system-ui, -apple-system, sans-serif' font-size='18' font-weight='700'%3EK%3C/text%3E%3C/svg%3E"
-  />
-  <title>KasirKu POS — Web Panel</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              50: '#ecfdf5',
-              100: '#d1fae5',
-              600: '#059669',
-              700: '#047857',
-              800: '#065f46',
-              900: '#064e3b'
-            }
-          }
-        }
-      }
-    };
-  </script>
-  <style id="dynamicPrintStyle">
-    #receiptPrintSheet {
-      display: none;
-    }
-    @page {
-      size: 58mm auto;
-      margin: 2mm;
-    }
-    @media print {
-      body > :not(#receiptPrintSheet) {
-        display: none !important;
-      }
-      body {
-        background: #ffffff !important;
-        margin: 0 !important;
-        padding: 0 !important;
-      }
-      #receiptPrintSheet {
-        display: block !important;
-        width: 54mm !important;
-        max-width: 54mm !important;
-        margin: 0 auto !important;
-        padding: 0 !important;
-        color: #000000 !important;
-        background: #ffffff !important;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-        font-size: 10px !important;
-        line-height: 1.35 !important;
-      }
-    }
-  </style>
-</head>
-<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
-  <!-- Top Bar -->
-  <header class="bg-brand-800 text-white shadow-sm no-print">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold text-lg">K</div>
-        <div>
-          <h1 id="headerStoreName" class="font-bold text-base leading-tight">KasirKu POS</h1>
-          <p id="headerTagline" class="text-xs text-emerald-200">Dashboard Kasir &amp; Sinkronisasi SQLite</p>
-        </div>
-      </div>
+{% extends "_panel_base.html" %}
+{% set active_page = "pos" %}
 
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <span id="connBadge" class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">
-          Belum Terhubung
-        </span>
-        <button onclick="openAuthModal()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition font-medium">
-          Token / Koneksi
-        </button>
-        <button onclick="logoutSession()" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 transition font-medium">
-          Keluar
-        </button>
-      </div>
+{% block title %}KasirKu POS — Kasir / POS{% endblock %}
+
+{% block content %}
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+  <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-4 flex flex-col">
+    <div class="flex flex-wrap gap-2 mb-3">
+      <input id="posSearch" oninput="renderPosProducts()" type="text" placeholder="Cari nama, barcode, atau SKU..." class="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600" />
+      <select id="posCategoryFilter" onchange="renderPosProducts()" class="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+        <option value="">Semua Kategori</option>
+      </select>
+      <button type="button" onclick="window.initPage()" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm font-medium">Refresh</button>
     </div>
-
-    <!-- Navigation Tabs -->
-    <nav class="bg-brand-900/60 border-t border-white/10">
-      <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto text-sm">
-        <button data-tab="pos" onclick="switchTab('pos')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-emerald-300 text-white whitespace-nowrap">Kasir / POS</button>
-        <button data-tab="products" onclick="switchTab('products')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">Produk &amp; Stok</button>
-        <button data-tab="sales" onclick="switchTab('sales')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">Riwayat Penjualan</button>
-        <button data-tab="debts" onclick="switchTab('debts')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">Hutang &amp; Piutang</button>
-        <button data-tab="cashbox" onclick="switchTab('cashbox')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">Kas &amp; Arus Uang</button>
-        <button data-tab="sqlite" onclick="switchTab('sqlite')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">SQLite Explorer</button>
-        <button data-tab="settings" onclick="switchTab('settings')" class="nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap">Pengaturan Toko</button>
-        <a href="/laporan" class="px-4 py-2.5 font-semibold border-b-2 border-transparent text-amber-200 hover:text-white whitespace-nowrap">Informasi &amp; Laporan ↗</a>
-      </div>
-    </nav>
-  </header>
-
-  <!-- Toast Banner -->
-  <div id="toastBox" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print"></div>
-
-  <!-- Summary Strip -->
-  <section class="max-w-7xl w-full mx-auto px-4 pt-4 no-print">
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
-        <div class="text-xs text-slate-500">Omzet Hari Ini</div>
-        <div id="statRevenue" class="text-lg font-bold text-brand-800 mt-0.5">Rp 0</div>
-        <div id="statTxCount" class="text-xs text-slate-400 mt-0.5">0 transaksi</div>
-      </div>
-      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
-        <div class="text-xs text-slate-500">Total Saldo Kas</div>
-        <div id="statCash" class="text-lg font-bold text-slate-800 mt-0.5">Rp 0</div>
-        <div id="statProducts" class="text-xs text-slate-400 mt-0.5">0 produk aktif</div>
-      </div>
-      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
-        <div class="text-xs text-slate-500">Piutang Belum Lunas</div>
-        <div id="statPiutang" class="text-lg font-bold text-amber-600 mt-0.5">Rp 0</div>
-        <div class="text-xs text-slate-400 mt-0.5">Tagihan pelanggan</div>
-      </div>
-      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
-        <div class="text-xs text-slate-500">Stok Menipis</div>
-        <div id="statLowStock" class="text-lg font-bold text-rose-600 mt-0.5">0</div>
-        <div class="text-xs text-slate-400 mt-0.5">Perlu restok</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Main Content -->
-  <main class="max-w-7xl w-full mx-auto px-4 py-4 flex-1">
-    <!-- TAB 1: POS -->
-    <div id="tab-pos" class="tab-panel grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-4 flex flex-col">
-        <div class="flex flex-wrap gap-2 mb-3">
-          <input id="posSearch" oninput="renderPosProducts()" type="text" placeholder="Cari nama, barcode, atau SKU..." class="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600" />
-          <select id="posCategoryFilter" onchange="renderPosProducts()" class="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
-            <option value="">Semua Kategori</option>
-          </select>
-          <button onclick="refreshAll()" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm font-medium">Refresh</button>
-        </div>
-        <div id="posProductGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1"></div>
-      </div>
-
-      <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between">
-        <div>
-          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
-            <h2 class="font-bold text-slate-800">Keranjang Kasir</h2>
-            <button onclick="clearCart()" class="text-xs text-rose-600 hover:underline font-medium">Kosongkan</button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2 mb-3 text-xs">
-            <div>
-              <label class="text-slate-500 block mb-1">Pelanggan</label>
-              <select id="posCustomer" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm"></select>
-            </div>
-            <div>
-              <label class="text-slate-500 block mb-1">Akun Kas / Cashbox</label>
-              <select id="posCashbox" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm"></select>
-            </div>
-          </div>
-
-          <div id="cartItems" class="space-y-2 max-h-60 overflow-y-auto mb-3 border-b border-slate-100 pb-3">
-            <p class="text-sm text-slate-400 text-center py-8">Belum ada item dipilih</p>
-          </div>
-
-          <div class="space-y-2 text-sm">
-            <div class="flex justify-between text-slate-600">
-              <span>Subtotal</span>
-              <span id="cartSubtotal" class="font-semibold">Rp 0</span>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-slate-600">Diskon (Rp)</span>
-              <input id="cartDiscount" oninput="updateCartSummary()" type="number" min="0" value="0" class="w-32 text-right rounded-lg border border-slate-300 px-2.5 py-1 text-sm" />
-            </div>
-            <div class="flex justify-between text-slate-600">
-              <span>Pajak (<span id="taxPctLabel">0</span>%)</span>
-              <span id="cartTax">Rp 0</span>
-            </div>
-            <div class="flex justify-between text-base font-bold text-brand-800 border-t border-slate-200 pt-2">
-              <span>Total Tagihan</span>
-              <span id="cartTotal">Rp 0</span>
-            </div>
-            <div class="grid grid-cols-2 gap-2 pt-1">
-              <div>
-                <label class="text-xs text-slate-500 block mb-1">Metode Bayar</label>
-                <select id="posPaymentMethod" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm">
-                  <option value="TUNAI">TUNAI</option>
-                  <option value="QRIS">QRIS</option>
-                  <option value="TRANSFER">TRANSFER</option>
-                  <option value="TEMPO">TEMPO</option>
-                </select>
-              </div>
-              <div>
-                <label class="text-xs text-slate-500 block mb-1">Jumlah Bayar (Rp)</label>
-                <input id="posPaidAmount" oninput="updateCartSummary()" type="number" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
-              </div>
-            </div>
-            <div class="flex justify-between text-sm font-medium text-slate-700">
-              <span>Kembalian</span>
-              <span id="cartChange">Rp 0</span>
-            </div>
-            <div>
-              <input id="posOperator" type="text" value="Kasir Web" placeholder="Nama Operator" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs mb-1.5" />
-              <input id="posNotes" type="text" placeholder="Catatan transaksi (opsional)" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
-            </div>
-          </div>
-        </div>
-
-        <button onclick="submitSale()" class="mt-4 w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-sm transition shadow-xs">
-          Proses Transaksi
-        </button>
-      </div>
-    </div>
-
-    <!-- TAB 2: PRODUCTS -->
-    <div id="tab-products" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-xl border border-slate-200 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 class="font-bold text-base">Daftar Produk &amp; Stok</h2>
-          <div class="flex gap-2">
-            <button onclick="openCategoryModal()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">+ Kategori</button>
-            <button onclick="openProductModal()" class="px-3 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium">+ Tambah Produk</button>
-          </div>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-              <tr>
-                <th class="py-2.5 px-3">Produk</th>
-                <th class="py-2.5 px-3">SKU / Barcode</th>
-                <th class="py-2.5 px-3 text-right">Harga Beli</th>
-                <th class="py-2.5 px-3 text-right">Harga Jual</th>
-                <th class="py-2.5 px-3 text-right">Stok</th>
-                <th class="py-2.5 px-3 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody id="productsTableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 3: SALES -->
-    <div id="tab-sales" class="tab-panel hidden">
-      <div class="bg-white rounded-xl border border-slate-200 p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="font-bold text-base">Riwayat Penjualan</h2>
-          <button onclick="loadSales()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Muat Ulang</button>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-              <tr>
-                <th class="py-2.5 px-3">Invoice / Antrean</th>
-                <th class="py-2.5 px-3">Pelanggan</th>
-                <th class="py-2.5 px-3">Metode</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3 text-right">Total</th>
-                <th class="py-2.5 px-3 text-center">Detail</th>
-              </tr>
-            </thead>
-            <tbody id="salesTableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 4: DEBTS -->
-    <div id="tab-debts" class="tab-panel hidden">
-      <div class="bg-white rounded-xl border border-slate-200 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 class="font-bold text-base">Hutang &amp; Piutang</h2>
-          <div class="flex gap-2">
-            <select id="debtTypeFilter" onchange="loadDebts()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
-              <option value="">Semua</option>
-              <option value="PIUTANG">Piutang</option>
-              <option value="HUTANG">Hutang</option>
-            </select>
-            <button onclick="loadDebts()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Refresh</button>
-          </div>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-              <tr>
-                <th class="py-2.5 px-3">Jenis / Referensi</th>
-                <th class="py-2.5 px-3">Pihak Terkait</th>
-                <th class="py-2.5 px-3 text-right">Total</th>
-                <th class="py-2.5 px-3 text-right">Terbayar</th>
-                <th class="py-2.5 px-3 text-right">Sisa</th>
-                <th class="py-2.5 px-3">Status</th>
-                <th class="py-2.5 px-3 text-center">Bayar</th>
-              </tr>
-            </thead>
-            <tbody id="debtsTableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 5: CASHBOX -->
-    <div id="tab-cashbox" class="tab-panel hidden space-y-4">
-      <div id="cashboxCards" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
-      <div class="bg-white rounded-xl border border-slate-200 p-4">
-        <h3 class="font-bold text-base mb-3">Mutasi Arus Kas</h3>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-              <tr>
-                <th class="py-2.5 px-3">Kasbox</th>
-                <th class="py-2.5 px-3">Arus</th>
-                <th class="py-2.5 px-3">Kategori</th>
-                <th class="py-2.5 px-3">Keterangan</th>
-                <th class="py-2.5 px-3 text-right">Nominal</th>
-              </tr>
-            </thead>
-            <tbody id="cashflowsTableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 6: SQLITE EXPLORER -->
-    <div id="tab-sqlite" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-bold text-base">SQLite Explorer &amp; Backup</h2>
-          <div class="flex gap-2">
-            <button onclick="downloadDbSnapshot()" class="px-3 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium">
-              Unduh Snapshot (.db)
-            </button>
-          </div>
-        </div>
-        <div id="sqliteTablesList" class="flex flex-wrap gap-2 text-xs"></div>
-        <div>
-          <label class="block text-xs text-slate-500 mb-1">Query Read-Only (SELECT / WITH / PRAGMA / EXPLAIN)</label>
-          <textarea id="sqliteQueryInput" rows="3" class="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs">SELECT id, name, sellPrice, stock FROM products LIMIT 25;</textarea>
-          <div class="mt-2 flex justify-end">
-            <button onclick="runSqliteQuery()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium">
-              Jalankan Query
-            </button>
-          </div>
-        </div>
-        <div class="overflow-x-auto">
-          <table id="sqliteResultTable" class="w-full text-xs text-left border border-slate-200"></table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 7: SETTINGS -->
-    <div id="tab-settings" class="tab-panel hidden">
-      <form onsubmit="saveStoreSettings(event)" class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-        <h2 class="md:col-span-2 font-bold text-base mb-1">Pengaturan Toko &amp; Kertas Struk</h2>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Nama Toko</label>
-          <input id="cfgStoreName" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Tagline</label>
-          <input id="cfgTagline" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Telepon</label>
-          <input id="cfgPhone" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Pajak (%)</label>
-          <input id="cfgTaxPercent" type="number" step="0.1" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Prefix Antrean</label>
-          <input id="cfgQueuePrefix" type="text" maxlength="5" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Ukuran Kertas Struk</label>
-          <select id="cfgPaperWidthMm" onchange="applyReceiptPaperSize(Number(this.value))" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
-            <option value="58">Thermal 58 mm (Struk Kecil)</option>
-            <option value="80">Thermal 80 mm (Struk Standar)</option>
-            <option value="210">A4 / Kertas Lebar (210 mm)</option>
-          </select>
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Footer Struk</label>
-          <input id="cfgReceiptFooter" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div>
-          <label class="text-xs text-slate-500 block mb-1">Alamat</label>
-          <input id="cfgAddress" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        </div>
-        <div class="md:col-span-2 flex justify-end pt-2">
-          <button type="submit" class="px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-medium text-sm">
-            Simpan Pengaturan
-          </button>
-        </div>
-      </form>
-    </div>
-  </main>
-
-  <!-- Auth / Connection Modal -->
-  <div id="authModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
-    <div class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl">
-      <h3 class="font-bold text-base">Konfigurasi Koneksi &amp; Bearer Token</h3>
-      <p class="text-xs text-slate-500">
-        Kosongkan API Base URL untuk menggunakan origin saat ini (disarankan saat di-hosting di PythonAnywhere).
-      </p>
-      <div>
-        <label class="text-xs text-slate-500 block mb-1">API Base URL (opsional)</label>
-        <input id="cfgBaseUrl" type="text" placeholder="Kosongkan untuk same-origin" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div>
-        <label class="text-xs text-slate-500 block mb-1">KASIRKU_API_TOKEN</label>
-        <input id="cfgApiToken" type="password" placeholder="Masukkan token API" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button onclick="closeModal('authModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Batal</button>
-        <button onclick="saveAuthAndLogin()" class="px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium">
-          Simpan &amp; Hubungkan
-        </button>
-      </div>
-    </div>
+    <div id="posProductGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[580px] overflow-y-auto pr-1"></div>
   </div>
 
-  <!-- Product Modal -->
-  <div id="productModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
-    <form onsubmit="saveProductForm(event)" class="bg-white rounded-xl max-w-md w-full p-5 space-y-2.5 shadow-xl text-sm">
-      <h3 id="productModalTitle" class="font-bold text-base">Tambah Produk</h3>
-      <input id="prodId" type="hidden" />
-      <input id="prodName" required placeholder="Nama Produk" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-      <div class="grid grid-cols-2 gap-2">
-        <input id="prodSku" placeholder="SKU" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-        <input id="prodBarcode" placeholder="Barcode" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between">
+    <div>
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
+        <h2 class="font-bold text-slate-800">Keranjang Kasir</h2>
+        <button type="button" onclick="clearCart()" class="text-xs text-rose-600 hover:underline font-medium">Kosongkan</button>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <select id="prodCategory" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"></select>
-        <input id="prodUnit" value="Pcs" placeholder="Satuan" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
-      </div>
-      <div class="grid grid-cols-2 gap-2">
+
+      <div class="grid grid-cols-2 gap-2 mb-3 text-xs">
         <div>
-          <label class="text-xs text-slate-500">Harga Beli</label>
-          <input id="prodBuyPrice" type="number" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <label class="text-slate-500 block mb-1">Pelanggan</label>
+          <select id="posCustomer" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm"></select>
         </div>
         <div>
-          <label class="text-xs text-slate-500">Harga Jual</label>
-          <input id="prodSellPrice" type="number" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          <label class="text-slate-500 block mb-1">Akun Kas / Cashbox</label>
+          <select id="posCashbox" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm"></select>
         </div>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="text-xs text-slate-500">Stok Awal</label>
-          <input id="prodStock" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+
+      <div id="cartItems" class="space-y-2 max-h-60 overflow-y-auto mb-3 border-b border-slate-100 pb-3">
+        <p class="text-sm text-slate-400 text-center py-8">Belum ada item dipilih</p>
+      </div>
+
+      <div class="space-y-2 text-sm">
+        <div class="flex justify-between text-slate-600">
+          <span>Subtotal</span>
+          <span id="cartSubtotal" class="font-semibold">Rp 0</span>
         </div>
-        <div>
-          <label class="text-xs text-slate-500">Min Stok</label>
-          <input id="prodMinStock" type="number" min="0" value="5" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-600">Diskon (Rp)</span>
+          <input id="cartDiscount" oninput="updateCartSummary()" type="number" min="0" value="0" class="w-32 text-right rounded-lg border border-slate-300 px-2.5 py-1 text-sm" />
         </div>
-      </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="closeModal('productModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Batal</button>
-        <button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium">Simpan</button>
-      </div>
-    </form>
-  </div>
-
-  <!-- Receipt Preview Modal (Screen Only) -->
-  <div id="saleDetailModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
-    <div id="receiptCard" class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl text-sm">
-      <div class="flex items-center justify-between text-[11px] text-slate-500 border-b border-slate-100 pb-1.5">
-        <span>Preview Struk (<strong id="receiptPaperBadge">58 mm</strong>)</span>
-      </div>
-      <div id="receiptModalBody" class="space-y-2 font-mono text-xs"></div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button onclick="printReceiptWithPaperSize()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium">Cetak Struk</button>
-        <button onclick="closeModal('saleDetailModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Tutup</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Dedicated Receipt Print Layout (Isolated Print Sheet, Never Mixed with Sales History) -->
-  <section id="receiptPrintSheet" aria-hidden="true">
-    <div id="receiptPrintStoreHeader" style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
-      <div id="printStoreName" style="font-weight:700;font-size:1.15em;">KasirKu POS</div>
-      <div id="printStoreAddress" style="font-size:0.9em;"></div>
-      <div id="printStorePhone" style="font-size:0.9em;"></div>
-    </div>
-    <div id="receiptPrintMeta" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;font-size:0.92em;"></div>
-    <div id="receiptPrintItems" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;"></div>
-    <div id="receiptPrintTotals" style="margin-bottom:6px;"></div>
-    <div id="receiptPrintFooter" style="text-align:center;border-top:1px dashed #000;padding-top:6px;font-size:0.92em;"></div>
-  </section>
-
-  <script>
-    const state = {
-      baseUrl: localStorage.getItem('kasirku_base_url') || '',
-      token: localStorage.getItem('kasirku_api_token') || '',
-      products: [],
-      categories: [],
-      customers: [],
-      cashboxes: [],
-      cart: [],
-      taxPercent: 0,
-      paperWidthMm: Number(localStorage.getItem('kasirku_paper_width_mm') || 58),
-      storeName: 'KasirKu POS',
-      storeAddress: '',
-      storePhone: '',
-      receiptFooter: 'Terima kasih telah berbelanja!'
-    };
-
-    const fmtRp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
-
-    function formatTxDateTime(ts) {
-      const parsed = Number(ts);
-      const dt = Number.isFinite(parsed) && parsed > 0 ? new Date(parsed) : new Date();
-      return dt.toLocaleString('id-ID', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit'
-      });
-    }
-
-    function applyReceiptPaperSize(widthMm) {
-      const normalized = [58, 80, 210].includes(Number(widthMm)) ? Number(widthMm) : 58;
-      state.paperWidthMm = normalized;
-      localStorage.setItem('kasirku_paper_width_mm', String(normalized));
-
-      const badge = document.getElementById('receiptPaperBadge');
-      if (badge) badge.textContent = `${normalized} mm`;
-
-      const selectEl = document.getElementById('cfgPaperWidthMm');
-      if (selectEl) selectEl.value = String(normalized);
-
-      const printPageSize = normalized === 210 ? '210mm auto' : `${normalized}mm auto`;
-      const printableWidthMm = normalized === 210 ? 196 : Math.max(48, normalized - 4);
-      const fontSizePx = normalized === 58 ? '10px' : (normalized === 80 ? '11px' : '12px');
-      const cardMaxWidth = normalized === 210 ? 'max-w-2xl' : (normalized === 80 ? 'max-w-lg' : 'max-w-xs');
-      const card = document.getElementById('receiptCard');
-      if (card) {
-        card.className = `bg-white rounded-xl ${cardMaxWidth} w-full p-5 space-y-3 shadow-xl text-sm`;
-      }
-
-      const styleEl = document.getElementById('dynamicPrintStyle');
-      if (styleEl) {
-        styleEl.textContent = `
-          #receiptPrintSheet {
-            display: none;
-          }
-          @page {
-            size: ${printPageSize};
-            margin: 2mm;
-          }
-          @media print {
-            body > :not(#receiptPrintSheet) {
-              display: none !important;
-            }
-            body {
-              background: #ffffff !important;
-              margin: 0 !important;
-              padding: 0 !important;
-            }
-            #receiptPrintSheet {
-              display: block !important;
-              width: ${printableWidthMm}mm !important;
-              max-width: ${printableWidthMm}mm !important;
-              margin: 0 auto !important;
-              padding: 0 !important;
-              color: #000000 !important;
-              background: #ffffff !important;
-              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-              font-size: ${fontSizePx} !important;
-              line-height: 1.35 !important;
-            }
-          }
-        `;
-      }
-    }
-
-    function printReceiptWithPaperSize() {
-      applyReceiptPaperSize(state.paperWidthMm);
-      window.print();
-    }
-
-    function showToast(msg, isError = false) {
-      const el = document.getElementById('toastBox');
-      el.textContent = msg;
-      el.className = `fixed bottom-4 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print ${
-        isError ? 'bg-rose-600 text-white' : 'bg-brand-800 text-white'
-      }`;
-      el.classList.remove('hidden');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
-    }
-
-    function openModal(id) {
-      const el = document.getElementById(id);
-      el.classList.remove('hidden');
-      el.classList.add('flex');
-    }
-
-    function closeModal(id) {
-      const el = document.getElementById(id);
-      el.classList.add('hidden');
-      el.classList.remove('flex');
-    }
-
-    function openAuthModal() {
-      document.getElementById('cfgBaseUrl').value = state.baseUrl;
-      document.getElementById('cfgApiToken').value = state.token;
-      openModal('authModal');
-    }
-
-    function apiUrl(path) {
-      const cleanBase = (state.baseUrl || '').replace(/\/+$/, '');
-      return cleanBase ? cleanBase + path : path;
-    }
-
-    async function apiFetch(path, options = {}) {
-      const headers = Object.assign({}, options.headers || {});
-      if (state.token) {
-        headers['Authorization'] = 'Bearer ' + state.token;
-      }
-      if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
-        headers['Content-Type'] = 'application/json';
-      }
-      const res = await fetch(apiUrl(path), Object.assign({}, options, { headers }));
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 401) {
-        setConnectedBadge(false, 'Perlu Token');
-      }
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-      setConnectedBadge(true, 'Terhubung');
-      return data;
-    }
-
-    function setConnectedBadge(connected, label) {
-      const badge = document.getElementById('connBadge');
-      badge.textContent = label;
-      badge.className = connected
-        ? 'px-2.5 py-1 rounded-full bg-emerald-500/25 text-emerald-100 border border-emerald-300/40'
-        : 'px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30';
-    }
-
-    async function saveAuthAndLogin() {
-      state.baseUrl = document.getElementById('cfgBaseUrl').value.trim();
-      state.token = document.getElementById('cfgApiToken').value.trim();
-      localStorage.setItem('kasirku_base_url', state.baseUrl);
-      localStorage.setItem('kasirku_api_token', state.token);
-      closeModal('authModal');
-
-      if (state.token) {
-        try {
-          await fetch(apiUrl('/api/auth/login'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: state.token })
-          });
-        } catch (_) {}
-      }
-      await refreshAll();
-      showToast('Koneksi diperbarui');
-    }
-
-    async function logoutSession() {
-      state.token = '';
-      localStorage.removeItem('kasirku_api_token');
-      try {
-        await fetch(apiUrl('/api/auth/logout'), { method: 'POST' });
-      } catch (_) {}
-      setConnectedBadge(false, 'Keluar');
-      showToast('Sesi ditutup');
-    }
-
-    function switchTab(tabName) {
-      document.querySelectorAll('.tab-panel').forEach((el) => el.classList.add('hidden'));
-      document.getElementById('tab-' + tabName).classList.remove('hidden');
-      document.querySelectorAll('.nav-btn').forEach((btn) => {
-        const active = btn.dataset.tab === tabName;
-        btn.className = active
-          ? 'nav-btn px-4 py-2.5 font-medium border-b-2 border-emerald-300 text-white whitespace-nowrap'
-          : 'nav-btn px-4 py-2.5 font-medium border-b-2 border-transparent text-emerald-100 hover:text-white whitespace-nowrap';
-      });
-      if (tabName === 'sales') loadSales();
-      if (tabName === 'debts') loadDebts();
-      if (tabName === 'cashbox') loadCashboxTab();
-      if (tabName === 'sqlite') loadSqliteTables();
-      if (tabName === 'settings') loadSettingsForm();
-    }
-
-    async function refreshAll() {
-      applyReceiptPaperSize(state.paperWidthMm);
-      try {
-        const [sumRes, prodRes, catRes, custRes, boxRes, setRes] = await Promise.all([
-          apiFetch('/api/dashboard/summary'),
-          apiFetch('/api/products'),
-          apiFetch('/api/categories'),
-          apiFetch('/api/customers'),
-          apiFetch('/api/cashboxes'),
-          apiFetch('/api/settings')
-        ]);
-        const s = sumRes.summary || {};
-        document.getElementById('statRevenue').textContent = fmtRp(s.todayRevenue);
-        document.getElementById('statTxCount').textContent = `${s.todayTransactions || 0} transaksi`;
-        document.getElementById('statCash').textContent = fmtRp(s.totalCashBalance);
-        document.getElementById('statProducts').textContent = `${s.activeProductCount || 0} produk aktif`;
-        document.getElementById('statPiutang').textContent = fmtRp(s.totalPiutang);
-        document.getElementById('statLowStock').textContent = String(s.lowStockCount || 0);
-
-        state.products = prodRes.products || [];
-        state.categories = catRes.categories || [];
-        state.customers = custRes.customers || [];
-        state.cashboxes = boxRes.cashboxes || [];
-
-        const cfg = setRes.settings || {};
-        state.taxPercent = Number(cfg.taxPercent || 0);
-        if (cfg.paperWidthMm) {
-          applyReceiptPaperSize(Number(cfg.paperWidthMm));
-        }
-        if (cfg.storeName) {
-          state.storeName = cfg.storeName;
-          document.getElementById('headerStoreName').textContent = cfg.storeName;
-        }
-        if (cfg.tagline) document.getElementById('headerTagline').textContent = cfg.tagline;
-        if (cfg.address !== undefined) state.storeAddress = cfg.address || '';
-        if (cfg.phone !== undefined) state.storePhone = cfg.phone || '';
-        if (cfg.receiptFooter !== undefined) state.receiptFooter = cfg.receiptFooter || '';
-        document.getElementById('taxPctLabel').textContent = state.taxPercent;
-
-        populateSelects();
-        renderPosProducts();
-        renderProductsTable();
-        updateCartSummary();
-      } catch (err) {
-        showToast(err.message + ' — Klik "Token / Koneksi"', true);
-      }
-    }
-
-    function populateSelects() {
-      const catFilter = document.getElementById('posCategoryFilter');
-      const curCat = catFilter.value;
-      catFilter.innerHTML = '<option value="">Semua Kategori</option>' +
-        state.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
-      catFilter.value = curCat;
-
-      const prodCat = document.getElementById('prodCategory');
-      prodCat.innerHTML = state.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
-
-      const custSel = document.getElementById('posCustomer');
-      custSel.innerHTML = state.customers.map((c) => `<option value="${c.id}" data-name="${c.name}" data-phone="${c.phone || ''}">${c.name}</option>`).join('');
-
-      const boxSel = document.getElementById('posCashbox');
-      boxSel.innerHTML = state.cashboxes.map((b) => `<option value="${b.id}">${b.name}</option>`).join('');
-    }
-
-    function renderPosProducts() {
-      const q = (document.getElementById('posSearch').value || '').toLowerCase().trim();
-      const catId = document.getElementById('posCategoryFilter').value;
-      const filtered = state.products.filter((p) => {
-        const matchCat = !catId || String(p.categoryId) === String(catId);
-        const matchQ = !q ||
-          String(p.name || '').toLowerCase().includes(q) ||
-          String(p.barcode || '').toLowerCase().includes(q) ||
-          String(p.sku || '').toLowerCase().includes(q);
-        return matchCat && matchQ;
-      });
-
-      const grid = document.getElementById('posProductGrid');
-      if (!filtered.length) {
-        grid.innerHTML = '<p class="col-span-full text-center text-sm text-slate-400 py-8">Produk tidak ditemukan</p>';
-        return;
-      }
-      grid.innerHTML = filtered.map((p) => `
-        <button onclick="addToCart(${p.id})" class="text-left border border-slate-200 hover:border-brand-600 rounded-xl p-3 transition flex flex-col justify-between bg-slate-50/50 hover:bg-brand-50/40">
+        <div class="flex justify-between text-slate-600">
+          <span>Pajak (<span id="taxPctLabel">0</span>%)</span>
+          <span id="cartTax">Rp 0</span>
+        </div>
+        <div class="flex justify-between text-base font-bold text-brand-800 border-t border-slate-200 pt-2">
+          <span>Total Tagihan</span>
+          <span id="cartTotal">Rp 0</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1">
           <div>
-            <div class="font-semibold text-sm text-slate-800 line-clamp-2">${p.name}</div>
-            <div class="text-xs text-slate-400 mt-0.5">${p.sku || p.barcode || 'Tanpa SKU'}</div>
+            <label class="text-xs text-slate-500 block mb-1">Metode Bayar</label>
+            <select id="posPaymentMethod" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white text-sm">
+              <option value="TUNAI">TUNAI</option>
+              <option value="QRIS">QRIS</option>
+              <option value="TRANSFER">TRANSFER</option>
+              <option value="TEMPO">TEMPO</option>
+            </select>
           </div>
-          <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-            <span class="font-bold text-xs text-brand-800">${fmtRp(p.sellPrice)}</span>
-            <span class="text-[11px] ${p.stock <= p.minStock ? 'text-rose-600 font-semibold' : 'text-slate-500'}">Stok: ${p.stock}</span>
+          <div>
+            <label class="text-xs text-slate-500 block mb-1">Jumlah Bayar (Rp)</label>
+            <input id="posPaidAmount" oninput="updateCartSummary()" type="number" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
           </div>
-        </button>
-      `).join('');
-    }
+        </div>
+        <div class="flex justify-between text-sm font-medium text-slate-700">
+          <span>Kembalian</span>
+          <span id="cartChange">Rp 0</span>
+        </div>
+        <div>
+          <input id="posOperator" type="text" value="Kasir Web" placeholder="Nama Operator" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs mb-1.5" />
+          <input id="posNotes" type="text" placeholder="Catatan transaksi (opsional)" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+        </div>
+      </div>
+    </div>
 
-    function addToCart(productId) {
-      const prod = state.products.find((p) => p.id === productId);
-      if (!prod) return;
-      if (prod.stock <= 0) {
-        showToast('Stok produk habis', true);
-        return;
-      }
-      const existing = state.cart.find((item) => item.productId === productId);
-      if (existing) {
-        if (existing.qty + 1 > prod.stock) {
-          showToast('Melebihi stok tersedia', true);
-          return;
-        }
-        existing.qty += 1;
-      } else {
-        state.cart.push({
-          productId: prod.id,
-          name: prod.name,
-          unitPrice: Number(prod.sellPrice || 0),
-          qty: 1,
-          maxStock: Number(prod.stock || 0)
-        });
-      }
-      updateCartSummary();
-    }
+    <button type="button" onclick="submitSale()" class="mt-4 w-full py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-bold text-sm transition shadow-xs">
+      Proses Transaksi
+    </button>
+  </div>
+</div>
+{% endblock %}
 
-    function changeCartQty(index, delta) {
-      const item = state.cart[index];
-      if (!item) return;
-      const nextQty = item.qty + delta;
-      if (nextQty <= 0) {
-        state.cart.splice(index, 1);
-      } else if (nextQty > item.maxStock) {
+{% block scripts %}
+<script>
+  const posState = {
+    products: [],
+    categories: [],
+    customers: [],
+    cashboxes: [],
+    cart: JSON.parse(localStorage.getItem('kasirku_pos_cart') || '[]')
+  };
+
+  function persistCart() {
+    localStorage.setItem('kasirku_pos_cart', JSON.stringify(posState.cart));
+  }
+
+  function populatePosSelects() {
+    const catFilter = document.getElementById('posCategoryFilter');
+    const curCat = catFilter.value;
+    catFilter.innerHTML = '<option value="">Semua Kategori</option>' +
+      posState.categories.map((c) => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('');
+    catFilter.value = curCat;
+
+    const custSel = document.getElementById('posCustomer');
+    custSel.innerHTML = posState.customers.map((c) =>
+      `<option value="${c.id}" data-name="${escHtml(c.name)}" data-phone="${escHtml(c.phone || '')}">${escHtml(c.name)}</option>`
+    ).join('');
+
+    const boxSel = document.getElementById('posCashbox');
+    boxSel.innerHTML = posState.cashboxes.map((b) => `<option value="${b.id}">${escHtml(b.name)}</option>`).join('');
+  }
+
+  function renderPosProducts() {
+    const q = (document.getElementById('posSearch').value || '').toLowerCase().trim();
+    const catId = document.getElementById('posCategoryFilter').value;
+    const filtered = posState.products.filter((p) => {
+      const matchCat = !catId || String(p.categoryId) === String(catId);
+      const matchQ = !q ||
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.barcode || '').toLowerCase().includes(q) ||
+        String(p.sku || '').toLowerCase().includes(q);
+      return matchCat && matchQ;
+    });
+
+    const grid = document.getElementById('posProductGrid');
+    if (!filtered.length) {
+      grid.innerHTML = '<p class="col-span-full text-center text-sm text-slate-400 py-8">Produk tidak ditemukan</p>';
+      return;
+    }
+    grid.innerHTML = filtered.map((p) => `
+      <button type="button" onclick="addToCart(${Number(p.id)})" class="text-left border border-slate-200 hover:border-brand-600 rounded-xl p-3 transition flex flex-col justify-between bg-slate-50/50 hover:bg-brand-50/40">
+        <div>
+          <div class="font-semibold text-sm text-slate-800 line-clamp-2">${escHtml(p.name)}</div>
+          <div class="text-xs text-slate-400 mt-0.5">${escHtml(p.sku || p.barcode || 'Tanpa SKU')}</div>
+        </div>
+        <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+          <span class="font-bold text-xs text-brand-800">${fmtRp(p.sellPrice)}</span>
+          <span class="text-[11px] ${p.stock <= p.minStock ? 'text-rose-600 font-semibold' : 'text-slate-500'}">Stok: ${Number(p.stock)}</span>
+        </div>
+      </button>
+    `).join('');
+  }
+
+  function addToCart(productId) {
+    const prod = posState.products.find((p) => p.id === productId);
+    if (!prod) return;
+    if (prod.stock <= 0) {
+      showToast('Stok produk habis', true);
+      return;
+    }
+    const existing = posState.cart.find((item) => item.productId === productId);
+    if (existing) {
+      if (existing.qty + 1 > prod.stock) {
         showToast('Melebihi stok tersedia', true);
         return;
-      } else {
-        item.qty = nextQty;
       }
-      updateCartSummary();
+      existing.qty += 1;
+    } else {
+      posState.cart.push({
+        productId: prod.id,
+        name: prod.name,
+        unitPrice: Number(prod.sellPrice || 0),
+        qty: 1,
+        maxStock: Number(prod.stock || 0)
+      });
     }
+    persistCart();
+    updateCartSummary();
+  }
 
-    function clearCart() {
-      state.cart = [];
-      document.getElementById('cartDiscount').value = 0;
-      document.getElementById('posPaidAmount').value = 0;
-      updateCartSummary();
+  function changeCartQty(index, delta) {
+    const item = posState.cart[index];
+    if (!item) return;
+    const nextQty = item.qty + delta;
+    if (nextQty <= 0) {
+      posState.cart.splice(index, 1);
+    } else if (nextQty > item.maxStock) {
+      showToast('Melebihi stok tersedia', true);
+      return;
+    } else {
+      item.qty = nextQty;
     }
+    persistCart();
+    updateCartSummary();
+  }
 
-    function updateCartSummary() {
-      const container = document.getElementById('cartItems');
-      if (!state.cart.length) {
-        container.innerHTML = '<p class="text-sm text-slate-400 text-center py-8">Belum ada item dipilih</p>';
-      } else {
-        container.innerHTML = state.cart.map((item, idx) => `
-          <div class="flex items-center justify-between gap-2 bg-slate-50 rounded-lg px-2.5 py-2 text-xs">
-            <div class="min-w-0 flex-1">
-              <div class="font-semibold text-slate-800 truncate">${item.name}</div>
-              <div class="text-slate-500">${fmtRp(item.unitPrice)} x ${item.qty} = <span class="font-semibold text-slate-700">${fmtRp(item.unitPrice * item.qty)}</span></div>
-            </div>
-            <div class="flex items-center gap-1">
-              <button onclick="changeCartQty(${idx}, -1)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold">-</button>
-              <span class="w-5 text-center font-semibold">${item.qty}</span>
-              <button onclick="changeCartQty(${idx}, 1)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold">+</button>
-            </div>
+  function clearCart() {
+    posState.cart = [];
+    persistCart();
+    document.getElementById('cartDiscount').value = 0;
+    document.getElementById('posPaidAmount').value = 0;
+    updateCartSummary();
+  }
+
+  function updateCartSummary() {
+    const container = document.getElementById('cartItems');
+    if (!posState.cart.length) {
+      container.innerHTML = '<p class="text-sm text-slate-400 text-center py-8">Belum ada item dipilih</p>';
+    } else {
+      container.innerHTML = posState.cart.map((item, idx) => `
+        <div class="flex items-center justify-between gap-2 bg-slate-50 rounded-lg px-2.5 py-2 text-xs">
+          <div class="min-w-0 flex-1">
+            <div class="font-semibold text-slate-800 truncate">${escHtml(item.name)}</div>
+            <div class="text-slate-500">${fmtRp(item.unitPrice)} x ${Number(item.qty)} = <span class="font-semibold text-slate-700">${fmtRp(item.unitPrice * item.qty)}</span></div>
           </div>
-        `).join('');
-      }
-
-      const subtotal = state.cart.reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
-      const discount = Math.min(Math.max(0, Number(document.getElementById('cartDiscount').value || 0)), subtotal);
-      const taxable = Math.max(0, subtotal - discount);
-      const tax = Math.floor((taxable * state.taxPercent) / 100);
-      const total = taxable + tax;
-      const paid = Math.max(0, Number(document.getElementById('posPaidAmount').value || 0));
-      const change = Math.max(0, paid - total);
-
-      document.getElementById('cartSubtotal').textContent = fmtRp(subtotal);
-      document.getElementById('cartTax').textContent = fmtRp(tax);
-      document.getElementById('cartTotal').textContent = fmtRp(total);
-      document.getElementById('cartChange').textContent = fmtRp(change);
-    }
-
-    async function submitSale() {
-      if (!state.cart.length) {
-        showToast('Keranjang masih kosong', true);
-        return;
-      }
-      const custSel = document.getElementById('posCustomer');
-      const opt = custSel.options[custSel.selectedIndex];
-      const payload = {
-        items: state.cart.map((i) => ({ productId: i.productId, qty: i.qty, unitPrice: i.unitPrice })),
-        customerId: Number(custSel.value || 1),
-        customerName: opt ? opt.dataset.name : 'Pelanggan Umum',
-        customerPhone: opt ? opt.dataset.phone : '',
-        cashboxId: Number(document.getElementById('posCashbox').value || 1),
-        paymentMethod: document.getElementById('posPaymentMethod').value,
-        discountAmount: Number(document.getElementById('cartDiscount').value || 0),
-        paidAmount: Number(document.getElementById('posPaidAmount').value || 0),
-        operatorName: document.getElementById('posOperator').value || 'Kasir',
-        notes: document.getElementById('posNotes').value || ''
-      };
-      try {
-        const res = await apiFetch('/api/sales', { method: 'POST', body: JSON.stringify(payload) });
-        showToast(`Transaksi ${res.sale.invoiceNo} berhasil`);
-        clearCart();
-        document.getElementById('posNotes').value = '';
-        await refreshAll();
-        showSaleReceipt(res.sale);
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    function renderProductsTable() {
-      const tbody = document.getElementById('productsTableBody');
-      tbody.innerHTML = state.products.map((p) => `
-        <tr>
-          <td class="py-2.5 px-3 font-medium">${p.name} <span class="text-xs text-slate-400">(${p.unit || 'Pcs'})</span></td>
-          <td class="py-2.5 px-3 text-xs text-slate-500">${p.sku || '-'} / ${p.barcode || '-'}</td>
-          <td class="py-2.5 px-3 text-right">${fmtRp(p.buyPrice)}</td>
-          <td class="py-2.5 px-3 text-right font-semibold">${fmtRp(p.sellPrice)}</td>
-          <td class="py-2.5 px-3 text-right ${p.stock <= p.minStock ? 'text-rose-600 font-bold' : ''}">${p.stock}</td>
-          <td class="py-2.5 px-3 text-center space-x-1">
-            <button onclick="openProductModal(${p.id})" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs">Edit</button>
-            <button onclick="deleteProductItem(${p.id})" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs">Hapus</button>
-          </td>
-        </tr>
-      `).join('');
-    }
-
-    function openProductModal(productId = null) {
-      document.getElementById('prodId').value = productId || '';
-      document.getElementById('productModalTitle').textContent = productId ? 'Edit Produk' : 'Tambah Produk';
-      if (productId) {
-        const p = state.products.find((x) => x.id === productId);
-        if (p) {
-          document.getElementById('prodName').value = p.name;
-          document.getElementById('prodSku').value = p.sku || '';
-          document.getElementById('prodBarcode').value = p.barcode || '';
-          document.getElementById('prodCategory').value = p.categoryId || 1;
-          document.getElementById('prodUnit').value = p.unit || 'Pcs';
-          document.getElementById('prodBuyPrice').value = p.buyPrice || 0;
-          document.getElementById('prodSellPrice').value = p.sellPrice || 0;
-          document.getElementById('prodStock').value = p.stock || 0;
-          document.getElementById('prodMinStock').value = p.minStock || 5;
-        }
-      } else {
-        document.getElementById('prodName').value = '';
-        document.getElementById('prodSku').value = '';
-        document.getElementById('prodBarcode').value = '';
-        document.getElementById('prodUnit').value = 'Pcs';
-        document.getElementById('prodBuyPrice').value = 0;
-        document.getElementById('prodSellPrice').value = 0;
-        document.getElementById('prodStock').value = 0;
-        document.getElementById('prodMinStock').value = 5;
-      }
-      openModal('productModal');
-    }
-
-    async function saveProductForm(e) {
-      e.preventDefault();
-      const id = document.getElementById('prodId').value;
-      const payload = {
-        name: document.getElementById('prodName').value.trim(),
-        sku: document.getElementById('prodSku').value.trim(),
-        barcode: document.getElementById('prodBarcode').value.trim(),
-        categoryId: Number(document.getElementById('prodCategory').value || 1),
-        unit: document.getElementById('prodUnit').value.trim() || 'Pcs',
-        buyPrice: Number(document.getElementById('prodBuyPrice').value || 0),
-        sellPrice: Number(document.getElementById('prodSellPrice').value || 0),
-        stock: Number(document.getElementById('prodStock').value || 0),
-        minStock: Number(document.getElementById('prodMinStock').value || 5),
-        isActive: true
-      };
-      try {
-        if (id) {
-          await apiFetch(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-        } else {
-          await apiFetch('/api/products', { method: 'POST', body: JSON.stringify(payload) });
-        }
-        closeModal('productModal');
-        await refreshAll();
-        showToast('Produk tersimpan');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function deleteProductItem(id) {
-      if (!confirm('Hapus produk ini?')) return;
-      try {
-        await apiFetch(`/api/products/${id}`, { method: 'DELETE' });
-        await refreshAll();
-        showToast('Produk dihapus');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function openCategoryModal() {
-      const name = prompt('Nama kategori baru:');
-      if (!name || !name.trim()) return;
-      try {
-        await apiFetch('/api/categories', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
-        await refreshAll();
-        showToast('Kategori ditambahkan');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function loadSales() {
-      try {
-        const res = await apiFetch('/api/sales?limit=50');
-        const tbody = document.getElementById('salesTableBody');
-        tbody.innerHTML = (res.sales || []).map((s) => `
-          <tr>
-            <td class="py-2.5 px-3">
-              <div class="font-semibold">${s.invoiceNo}</div>
-              <div class="text-xs text-slate-400">Antrean ${s.queueNumber} &bull; ${formatTxDateTime(s.timestamp)}</div>
-            </td>
-            <td class="py-2.5 px-3">${s.customerName}</td>
-            <td class="py-2.5 px-3 text-xs">${s.paymentMethod}</td>
-            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs ${s.status === 'SELESAI' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${s.status}</span></td>
-            <td class="py-2.5 px-3 text-right font-bold">${fmtRp(s.total)}</td>
-            <td class="py-2.5 px-3 text-center"><button onclick="viewSaleDetail(${s.id})" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs">Struk</button></td>
-          </tr>
-        `).join('');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function viewSaleDetail(saleId) {
-      try {
-        const res = await apiFetch(`/api/sales/${saleId}`);
-        showSaleReceipt(res.sale);
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    function buildReceiptMarkup(sale) {
-      const storeTitle = state.storeName || document.getElementById('headerStoreName').textContent || 'KasirKu POS';
-      const txDateTime = formatTxDateTime(sale.timestamp);
-      const itemsRows = (sale.items || []).map((i) => `
-        <div style="margin-bottom:4px;">
-          <div style="font-weight:600;">${i.productName}</div>
-          <div style="display:flex;justify-content:space-between;gap:6px;">
-            <span>${i.qty} x ${fmtRp(i.unitPrice)}</span>
-            <span style="white-space:nowrap;">${fmtRp(i.subtotal)}</span>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="changeCartQty(${idx}, -1)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold">-</button>
+            <span class="w-5 text-center font-semibold">${Number(item.qty)}</span>
+            <button type="button" onclick="changeCartQty(${idx}, 1)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold">+</button>
           </div>
         </div>
       `).join('');
-
-      const metaHtml = `
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Tanggal</span><span style="text-align:right;">${txDateTime}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>No. Inv</span><span>${sale.invoiceNo}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Antrean</span><span>${sale.queueNumber}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Pelanggan</span><span>${sale.customerName}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Kasir</span><span>${sale.operatorName || 'Kasir'}</span></div>
-      `;
-
-      const totalsHtml = `
-        <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${fmtRp(sale.subtotal ?? sale.total)}</span></div>
-        ${Number(sale.discountAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Diskon</span><span>-${fmtRp(sale.discountAmount)}</span></div>` : ''}
-        ${Number(sale.taxAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Pajak</span><span>${fmtRp(sale.taxAmount)}</span></div>` : ''}
-        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:1.1em;border-top:1px dashed #000;padding-top:4px;margin-top:4px;"><span>TOTAL</span><span>${fmtRp(sale.total)}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Bayar (${sale.paymentMethod})</span><span>${fmtRp(sale.paidAmount)}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
-      `;
-
-      return { storeTitle, metaHtml, itemsRows, totalsHtml };
     }
 
-    function showSaleReceipt(sale) {
-      applyReceiptPaperSize(state.paperWidthMm);
-      const { storeTitle, metaHtml, itemsRows, totalsHtml } = buildReceiptMarkup(sale);
+    const subtotal = posState.cart.reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
+    const discount = Math.min(Math.max(0, Number(document.getElementById('cartDiscount').value || 0)), subtotal);
+    const taxable = Math.max(0, subtotal - discount);
+    const tax = Math.floor((taxable * panelState.taxPercent) / 100);
+    const total = taxable + tax;
+    const paid = Math.max(0, Number(document.getElementById('posPaidAmount').value || 0));
+    const change = Math.max(0, paid - total);
 
-      // Update dedicated isolated print sheet (#receiptPrintSheet)
-      document.getElementById('printStoreName').textContent = storeTitle;
-      const addrEl = document.getElementById('printStoreAddress');
-      addrEl.textContent = state.storeAddress || '';
-      addrEl.style.display = state.storeAddress ? 'block' : 'none';
-      const phoneEl = document.getElementById('printStorePhone');
-      phoneEl.textContent = state.storePhone ? `Telp: ${state.storePhone}` : '';
-      phoneEl.style.display = state.storePhone ? 'block' : 'none';
+    document.getElementById('taxPctLabel').textContent = panelState.taxPercent;
+    document.getElementById('cartSubtotal').textContent = fmtRp(subtotal);
+    document.getElementById('cartTax').textContent = fmtRp(tax);
+    document.getElementById('cartTotal').textContent = fmtRp(total);
+    document.getElementById('cartChange').textContent = fmtRp(change);
+  }
 
-      document.getElementById('receiptPrintMeta').innerHTML = metaHtml;
-      document.getElementById('receiptPrintItems').innerHTML = itemsRows || '<div>-</div>';
-      document.getElementById('receiptPrintTotals').innerHTML = totalsHtml;
-      document.getElementById('receiptPrintFooter').textContent = state.receiptFooter || 'Terima kasih telah berbelanja!';
-
-      // Update screen modal preview (#receiptModalBody)
-      document.getElementById('receiptModalBody').innerHTML = `
-        <div class="text-center border-b border-dashed pb-2">
-          <div class="font-bold text-sm">${storeTitle}</div>
-          ${state.storeAddress ? `<div class="text-[11px] text-slate-500">${state.storeAddress}</div>` : ''}
-        </div>
-        <div class="border-b border-dashed py-2 space-y-0.5">${metaHtml}</div>
-        <div class="border-b border-dashed py-2">${itemsRows || '<div>-</div>'}</div>
-        <div class="pt-1 space-y-0.5">${totalsHtml}</div>
-        <div class="text-center border-t border-dashed pt-2 text-[11px] text-slate-500">${state.receiptFooter || ''}</div>
-      `;
-
-      openModal('saleDetailModal');
+  async function submitSale() {
+    if (!posState.cart.length) {
+      showToast('Keranjang masih kosong', true);
+      return;
     }
-
-    async function loadDebts() {
-      try {
-        const type = document.getElementById('debtTypeFilter').value;
-        const q = type ? `?type=${encodeURIComponent(type)}` : '';
-        const res = await apiFetch('/api/debts' + q);
-        const tbody = document.getElementById('debtsTableBody');
-        tbody.innerHTML = (res.records || []).map((r) => {
-          const sisa = Math.max(0, Number(r.totalAmount || 0) - Number(r.paidAmount || 0));
-          return `
-            <tr>
-              <td class="py-2.5 px-3"><div class="font-semibold">${r.type}</div><div class="text-xs text-slate-400">${r.refInvoiceNo || '-'}</div></td>
-              <td class="py-2.5 px-3">${r.partnerName}</td>
-              <td class="py-2.5 px-3 text-right">${fmtRp(r.totalAmount)}</td>
-              <td class="py-2.5 px-3 text-right">${fmtRp(r.paidAmount)}</td>
-              <td class="py-2.5 px-3 text-right font-semibold text-amber-700">${fmtRp(sisa)}</td>
-              <td class="py-2.5 px-3 text-xs">${r.status}</td>
-              <td class="py-2.5 px-3 text-center">
-                ${sisa > 0 ? `<button onclick="payDebtPrompt(${r.id}, ${sisa})" class="px-2.5 py-1 rounded bg-brand-700 text-white text-xs">Bayar</button>` : '<span class="text-xs text-emerald-700">Lunas</span>'}
-              </td>
-            </tr>
-          `;
-        }).join('');
-      } catch (err) {
-        showToast(err.message, true);
-      }
+    const custSel = document.getElementById('posCustomer');
+    const opt = custSel.options[custSel.selectedIndex];
+    const payload = {
+      items: posState.cart.map((i) => ({ productId: i.productId, qty: i.qty, unitPrice: i.unitPrice })),
+      customerId: Number(custSel.value || 1),
+      customerName: opt ? opt.dataset.name : 'Pelanggan Umum',
+      customerPhone: opt ? opt.dataset.phone : '',
+      cashboxId: Number(document.getElementById('posCashbox').value || 1),
+      paymentMethod: document.getElementById('posPaymentMethod').value,
+      discountAmount: Number(document.getElementById('cartDiscount').value || 0),
+      paidAmount: Number(document.getElementById('posPaidAmount').value || 0),
+      operatorName: document.getElementById('posOperator').value || 'Kasir',
+      notes: document.getElementById('posNotes').value || ''
+    };
+    try {
+      const res = await apiFetch('/api/sales', { method: 'POST', body: JSON.stringify(payload) });
+      showToast(`Transaksi ${res.sale.invoiceNo} berhasil`);
+      clearCart();
+      document.getElementById('posNotes').value = '';
+      await window.initPage();
+      showSaleReceipt(res.sale);
+    } catch (err) {
+      showToast(err.message, true);
     }
+  }
 
-    async function payDebtPrompt(recordId, maxSisa) {
-      const raw = prompt(`Nominal pembayaran (Sisa: ${fmtRp(maxSisa)}):`, String(maxSisa));
-      if (!raw) return;
-      const amount = Number(raw);
-      if (!amount || amount <= 0) return;
-      try {
-        await apiFetch(`/api/debts/${recordId}/pay`, {
-          method: 'POST',
-          body: JSON.stringify({ amount, cashboxId: 1, operatorName: 'Admin Web' })
-        });
-        await Promise.all([loadDebts(), refreshAll()]);
-        showToast('Pembayaran tercatat');
-      } catch (err) {
-        showToast(err.message, true);
-      }
+  window.initPage = async function initPosPage() {
+    try {
+      const [prodRes, catRes, custRes, boxRes] = await Promise.all([
+        apiFetch('/api/products'),
+        apiFetch('/api/categories'),
+        apiFetch('/api/customers'),
+        apiFetch('/api/cashboxes')
+      ]);
+      posState.products = prodRes.products || [];
+      posState.categories = catRes.categories || [];
+      posState.customers = custRes.customers || [];
+      posState.cashboxes = boxRes.cashboxes || [];
+      populatePosSelects();
+      renderPosProducts();
+      updateCartSummary();
+    } catch (err) {
+      showToast(err.message + ' — Klik "Token / Koneksi"', true);
     }
-
-    async function loadCashboxTab() {
-      try {
-        const [boxRes, flowRes] = await Promise.all([
-          apiFetch('/api/cashboxes'),
-          apiFetch('/api/cashflows?limit=50')
-        ]);
-        document.getElementById('cashboxCards').innerHTML = (boxRes.cashboxes || []).map((b) => `
-          <div class="bg-white rounded-xl border border-slate-200 p-4">
-            <div class="text-xs text-slate-500">${b.type}</div>
-            <div class="font-bold text-slate-800 mt-0.5">${b.name}</div>
-            <div class="text-lg font-bold text-brand-800 mt-2">${fmtRp(b.balance)}</div>
-          </div>
-        `).join('');
-
-        document.getElementById('cashflowsTableBody').innerHTML = (flowRes.cashflows || []).map((f) => `
-          <tr>
-            <td class="py-2 px-3">${f.cashboxName}</td>
-            <td class="py-2 px-3"><span class="px-2 py-0.5 rounded text-xs ${f.type === 'IN' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${f.type}</span></td>
-            <td class="py-2 px-3 text-xs">${f.category}</td>
-            <td class="py-2 px-3 text-xs text-slate-600">${f.description}</td>
-            <td class="py-2 px-3 text-right font-semibold">${fmtRp(f.amount)}</td>
-          </tr>
-        `).join('');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function loadSqliteTables() {
-      try {
-        const res = await apiFetch('/api/sqlite/tables');
-        document.getElementById('sqliteTablesList').innerHTML = (res.tables || []).map((t) =>
-          `<button onclick="selectTableQuery('${t.name}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-mono">${t.name} (${t.rows})</button>`
-        ).join('');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    function selectTableQuery(tableName) {
-      document.getElementById('sqliteQueryInput').value = `SELECT * FROM "${tableName}" LIMIT 50;`;
-      runSqliteQuery();
-    }
-
-    async function runSqliteQuery() {
-      const sql = document.getElementById('sqliteQueryInput').value;
-      try {
-        const res = await apiFetch('/api/sqlite/query', {
-          method: 'POST',
-          body: JSON.stringify({ sql, limit: 200 })
-        });
-        const cols = res.columns || [];
-        const rows = res.rows || [];
-        const tbl = document.getElementById('sqliteResultTable');
-        tbl.innerHTML =
-          '<thead class="bg-slate-100"><tr>' + cols.map((c) => `<th class="p-2 border-b">${c}</th>`).join('') + '</tr></thead>' +
-          '<tbody>' + rows.map((r) => '<tr>' + r.map((v) => `<td class="p-2 border-b">${v === null ? 'NULL' : v}</td>`).join('') + '</tr>').join('') + '</tbody>';
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function downloadDbSnapshot() {
-      try {
-        const headers = {};
-        if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-        const res = await fetch(apiUrl('/api/sqlite/download'), { headers });
-        if (!res.ok) throw new Error('Gagal mengunduh database');
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'kasirku_pos.db';
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('Snapshot kasirku_pos.db diunduh');
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function loadSettingsForm() {
-      try {
-        const res = await apiFetch('/api/settings');
-        const s = res.settings || {};
-        document.getElementById('cfgStoreName').value = s.storeName || '';
-        document.getElementById('cfgTagline').value = s.tagline || '';
-        document.getElementById('cfgPhone').value = s.phone || '';
-        document.getElementById('cfgTaxPercent').value = s.taxPercent ?? 0;
-        document.getElementById('cfgQueuePrefix').value = s.queuePrefix || 'A';
-        const pw = [58, 80, 210].includes(Number(s.paperWidthMm)) ? Number(s.paperWidthMm) : state.paperWidthMm;
-        document.getElementById('cfgPaperWidthMm').value = String(pw);
-        applyReceiptPaperSize(pw);
-        document.getElementById('cfgReceiptFooter').value = s.receiptFooter || '';
-        document.getElementById('cfgAddress').value = s.address || '';
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    async function saveStoreSettings(e) {
-      e.preventDefault();
-      const paperWidthMm = Number(document.getElementById('cfgPaperWidthMm').value || 58);
-      const payload = {
-        storeName: document.getElementById('cfgStoreName').value.trim(),
-        tagline: document.getElementById('cfgTagline').value.trim(),
-        phone: document.getElementById('cfgPhone').value.trim(),
-        taxPercent: Number(document.getElementById('cfgTaxPercent').value || 0),
-        queuePrefix: document.getElementById('cfgQueuePrefix').value.trim() || 'A',
-        paperWidthMm,
-        receiptFooter: document.getElementById('cfgReceiptFooter').value.trim(),
-        address: document.getElementById('cfgAddress').value.trim()
-      };
-      try {
-        await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
-        applyReceiptPaperSize(paperWidthMm);
-        await refreshAll();
-        showToast(`Pengaturan toko & kertas struk (${paperWidthMm} mm) disimpan`);
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    }
-
-    applyReceiptPaperSize(state.paperWidthMm);
-    refreshAll();
-  </script>
-</body>
-</html>
+  };
+</script>
+{% endblock %}

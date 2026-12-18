@@ -226,6 +226,54 @@ class BackendSecurityAndDbTests(unittest.TestCase):
         self.assertIn("Teh Tarik Botol", csv_text)
         self.assertIn("A-002", csv_text)
 
+    def test_separated_html_templates_isolate_summary(self):
+        templates_dir = os.path.join(BACKEND_DIR, "templates")
+
+        def read_tpl(name: str) -> str:
+            with open(os.path.join(templates_dir, name), "r", encoding="utf-8") as fp:
+                return fp.read()
+
+        panel_base = read_tpl("_panel_base.html")
+        self.assertNotIn('id="statRevenue"', panel_base)
+        self.assertNotIn('id="kpiRevenue"', panel_base)
+
+        summary_tpl = read_tpl("summary.html")
+        self.assertIn('id="statRevenue"', summary_tpl)
+        self.assertIn('{% extends "_panel_base.html" %}', summary_tpl)
+
+        for non_summary_tpl in (
+            "index.html",
+            "products.html",
+            "sales.html",
+            "debts.html",
+            "cashbox.html",
+            "sqlite.html",
+            "settings.html",
+        ):
+            content = read_tpl(non_summary_tpl)
+            self.assertIn('{% extends "_panel_base.html" %}', content)
+            self.assertNotIn('id="statRevenue"', content)
+
+        reports_base = read_tpl("_reports_base.html")
+        self.assertNotIn('id="sec-kpi"', reports_base)
+        self.assertNotIn('id="kpiRevenue"', reports_base)
+
+        rep_summary = read_tpl("reports_summary.html")
+        self.assertIn('id="sec-kpi"', rep_summary)
+        self.assertIn('id="kpiRevenue"', rep_summary)
+
+        for non_kpi_report in (
+            "reports_info.html",
+            "reports_sales.html",
+            "reports_invoices.html",
+        ):
+            content = read_tpl(non_kpi_report)
+            self.assertIn('{% extends "_reports_base.html" %}', content)
+            self.assertNotIn('id="sec-kpi"', content)
+            self.assertNotIn('id="kpiRevenue"', content)
+
+        self.assertFalse(os.path.exists(os.path.join(templates_dir, "reports_panel.html")))
+
     def test_flask_web_panel_and_report_routes(self):
         try:
             from app import create_app  # noqa: E402
@@ -240,12 +288,32 @@ class BackendSecurityAndDbTests(unittest.TestCase):
             flask_app = create_app()
             client = flask_app.test_client()
 
+            pos_resp = client.get("/")
+            self.assertEqual(pos_resp.status_code, 200)
+            self.assertIn(b"Keranjang Kasir", pos_resp.data)
+            self.assertNotIn(b'id="statRevenue"', pos_resp.data)
+
+            sum_resp = client.get("/ringkasan")
+            self.assertEqual(sum_resp.status_code, 200)
+            self.assertIn(b'id="statRevenue"', sum_resp.data)
+
+            for route in ("/produk", "/penjualan", "/hutang", "/kas", "/sqlite", "/pengaturan"):
+                resp = client.get(route)
+                self.assertEqual(resp.status_code, 200, route)
+                self.assertNotIn(b'id="statRevenue"', resp.data, route)
+
             html_resp = client.get("/laporan")
             self.assertEqual(html_resp.status_code, 200)
             self.assertIn(b"Web Panel Informasi Toko", html_resp.data)
+            self.assertIn(b'id="sec-kpi"', html_resp.data)
 
             panel_resp = client.get("/panel")
             self.assertEqual(panel_resp.status_code, 200)
+
+            for rep_route in ("/laporan/informasi", "/laporan/penjualan", "/laporan/nota"):
+                resp = client.get(rep_route)
+                self.assertEqual(resp.status_code, 200, rep_route)
+                self.assertNotIn(b'id="sec-kpi"', resp.data, rep_route)
 
             unauth = client.get("/api/reports/info")
             self.assertEqual(unauth.status_code, 401)

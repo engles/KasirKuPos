@@ -84,17 +84,61 @@ def create_app() -> Flask:
         return resolve_database_path()
 
     @app.get("/")
+    @app.get("/pos")
     def index():
         return render_template("index.html")
-        
+
+    @app.get("/ringkasan")
+    @app.get("/summary")
+    def panel_summary():
+        return render_template("summary.html")
+
+    @app.get("/produk")
+    def panel_products():
+        return render_template("products.html")
+
+    @app.get("/penjualan")
+    def panel_sales():
+        return render_template("sales.html")
+
+    @app.get("/hutang")
+    def panel_debts():
+        return render_template("debts.html")
+
+    @app.get("/kas")
+    def panel_cashbox():
+        return render_template("cashbox.html")
+
+    @app.get("/sqlite")
+    def panel_sqlite():
+        return render_template("sqlite.html")
+
+    @app.get("/pengaturan")
+    def panel_settings():
+        return render_template("settings.html")
+
     @app.get("/web")
     def indexweb():
         return render_template("kasirku_pos_web.html")
 
     @app.get("/laporan")
     @app.get("/panel")
+    @app.get("/laporan/ringkasan")
     def reports_panel():
-        return render_template("reports_panel.html")
+        return render_template("reports_summary.html")
+
+    @app.get("/laporan/informasi")
+    @app.get("/informasi")
+    def reports_info_page():
+        return render_template("reports_info.html")
+
+    @app.get("/laporan/penjualan")
+    def reports_sales_page():
+        return render_template("reports_sales.html")
+
+    @app.get("/laporan/nota")
+    def reports_invoices_page():
+        return render_template("reports_invoices.html")
 
     @app.get("/kasir-web")
     def kasir_web():

@@ -1,0 +1,99 @@
+{% extends "_reports_base.html" %}
+{% set active_report = "summary" %}
+{% set show_period_filter = true %}
+
+{% block title %}KasirKu POS — Ringkasan / Summary Laporan{% endblock %}
+{% block print_title %}RINGKASAN KEUANGAN &amp; KPI USAHA{% endblock %}
+
+{% block content %}
+<!-- KPI SUMMARY STRIP (Hanya tampil pada halaman Ringkasan / Summary) -->
+<section id="sec-kpi" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Total Penjualan</div>
+    <div id="kpiRevenue" class="text-lg sm:text-xl font-bold text-brand-700 tabular-nums mt-1">Rp 0</div>
+    <div id="kpiQtyNotes" class="text-xs text-slate-400 mt-0.5">0 pcs • 0 nota</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Total Harga Beli (Modal)</div>
+    <div id="kpiCost" class="text-lg sm:text-xl font-bold text-slate-800 tabular-nums mt-1">Rp 0</div>
+    <div id="kpiPurchases" class="text-xs text-slate-400 mt-0.5">Pembelian: Rp 0</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Total Laba Kotor</div>
+    <div id="kpiProfit" class="text-lg sm:text-xl font-bold text-emerald-700 tabular-nums mt-1">Rp 0</div>
+    <div id="kpiMargin" class="text-xs text-slate-400 mt-0.5">Margin: 0%</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Pengeluaran &amp; Estimasi Bersih</div>
+    <div id="kpiNet" class="text-lg sm:text-xl font-bold text-slate-800 tabular-nums mt-1">Rp 0</div>
+    <div id="kpiExpenses" class="text-xs text-rose-600 mt-0.5">Pengeluaran: Rp 0</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Total Saldo Cashbox</div>
+    <div id="kpiCash" class="text-lg sm:text-xl font-bold text-teal-700 tabular-nums mt-1">Rp 0</div>
+    <div class="text-xs text-slate-400 mt-0.5">Akumulasi seluruh akun kas</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Piutang Pelanggan</div>
+    <div id="kpiPiutang" class="text-lg sm:text-xl font-bold text-amber-600 tabular-nums mt-1">Rp 0</div>
+    <div class="text-xs text-slate-400 mt-0.5">Belum terbayar</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Hutang Supplier</div>
+    <div id="kpiHutang" class="text-lg sm:text-xl font-bold text-rose-600 tabular-nums mt-1">Rp 0</div>
+    <div class="text-xs text-slate-400 mt-0.5">Kewajiban belum lunas</div>
+  </div>
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+    <div class="text-xs text-slate-500">Kekayaan Kas Bersih</div>
+    <div id="kpiWealth" class="text-lg sm:text-xl font-bold text-brand-800 tabular-nums mt-1">Rp 0</div>
+    <div class="text-xs text-slate-400 mt-0.5">Kas + Piutang - Hutang</div>
+  </div>
+</section>
+
+<!-- Quick Links to Detail Report Pages -->
+<section class="grid grid-cols-1 md:grid-cols-3 gap-4 no-print">
+  <a href="/laporan/informasi" class="bg-white rounded-2xl border border-slate-200 hover:border-brand-600 p-5 shadow-xs transition block">
+    <div class="text-xs font-semibold uppercase tracking-wider text-brand-700">Menu 1</div>
+    <div class="font-bold text-base text-slate-900 mt-1">Informasi Toko &amp; Sistem →</div>
+    <p class="text-xs text-slate-500 mt-1">Profil toko, status 18 tabel SQLite, cashbox, operator, dan peringatan stok menipis.</p>
+  </a>
+  <a href="/laporan/penjualan" class="bg-white rounded-2xl border border-slate-200 hover:border-brand-600 p-5 shadow-xs transition block">
+    <div class="text-xs font-semibold uppercase tracking-wider text-brand-700">Menu 2</div>
+    <div class="font-bold text-base text-slate-900 mt-1">Laporan Penjualan &amp; Laba →</div>
+    <p class="text-xs text-slate-500 mt-1">Grafik omzet harian, metode bayar, produk terlaris, dan rincian beli/jual per barang.</p>
+  </a>
+  <a href="/laporan/nota" class="bg-white rounded-2xl border border-slate-200 hover:border-brand-600 p-5 shadow-xs transition block">
+    <div class="text-xs font-semibold uppercase tracking-wider text-brand-700">Menu 3</div>
+    <div class="font-bold text-base text-slate-900 mt-1">Laporan Per Nota →</div>
+    <p class="text-xs text-slate-500 mt-1">Daftar nota diurutkan berdasarkan nomor antrian terbesar beserta rincian struk.</p>
+  </a>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.initReportPage = async function initReportsSummaryPage() {
+    const qs = buildReportQueryString();
+    const res = await apiFetch('/api/reports/summary?' + qs);
+    const report = res.report || {};
+    const s = report.summary || {};
+    const periodLabel = PERIOD_LABELS[report.period] || report.period || 'Hari Ini';
+    document.getElementById('printReportMeta').textContent =
+      `Periode: ${periodLabel} • Dicetak: ${fmtDateTime(report.generatedAtMs)}`;
+
+    const marginPct = s.totalRevenue > 0 ? ((s.totalProfit / s.totalRevenue) * 100).toFixed(1) : '0.0';
+    document.getElementById('kpiRevenue').textContent = fmtRp(s.totalRevenue);
+    document.getElementById('kpiQtyNotes').textContent = `${Number(s.totalNetQty || 0)} pcs • ${Number(s.salesCount || 0)} nota`;
+    document.getElementById('kpiCost').textContent = fmtRp(s.totalCost);
+    document.getElementById('kpiPurchases').textContent = `Pembelian: ${fmtRp(s.totalPurchases)}`;
+    document.getElementById('kpiProfit').textContent = fmtRp(s.totalProfit);
+    document.getElementById('kpiMargin').textContent = `Margin laba: ${marginPct}%`;
+    document.getElementById('kpiNet').textContent = fmtRp(s.estimatedNet);
+    document.getElementById('kpiExpenses').textContent = `Pengeluaran: ${fmtRp(s.totalExpenses)}`;
+    document.getElementById('kpiCash').textContent = fmtRp(s.totalCashBalance);
+    document.getElementById('kpiPiutang').textContent = fmtRp(s.totalPiutang);
+    document.getElementById('kpiHutang').textContent = fmtRp(s.totalHutang);
+    document.getElementById('kpiWealth').textContent = fmtRp(s.netCashWealth);
+  };
+</script>
+{% endblock %}

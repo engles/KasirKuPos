@@ -1,0 +1,172 @@
+{% extends "_reports_base.html" %}
+{% set active_report = "info" %}
+{% set show_period_filter = false %}
+
+{% block title %}KasirKu POS — Informasi Toko &amp; Sistem{% endblock %}
+{% block print_title %}INFORMASI TOKO &amp; STATUS SISTEM{% endblock %}
+
+{% block content %}
+<section id="sec-info" class="space-y-4">
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Store Profile -->
+    <div class="lg:col-span-5 print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <h2 class="font-bold text-slate-900 text-base">Informasi Toko</h2>
+        <span id="infoQueueBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 border border-emerald-200">Antrean: A-0</span>
+      </div>
+      <dl id="storeInfoList" class="grid grid-cols-1 gap-2 text-sm"></dl>
+    </div>
+
+    <!-- Database Health & Cashboxes -->
+    <div class="lg:col-span-7 print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+        <div>
+          <h2 class="font-bold text-slate-900 text-base">Informasi Database &amp; Sistem</h2>
+          <p id="dbSummaryMeta" class="text-xs text-slate-500 mt-0.5">Memuat status database SQLite...</p>
+        </div>
+        <button type="button" onclick="downloadDbSnapshot()" class="no-print px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition">
+          Unduh Snapshot (.db)
+        </button>
+      </div>
+
+      <div id="entityCountsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs"></div>
+
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Saldo Cashbox Aktif</h3>
+        <div id="infoCashboxes" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5"></div>
+      </div>
+
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Operator Terdaftar</h3>
+        <div id="infoOperators" class="flex flex-wrap gap-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Low Stock Alert & SQLite Table Breakdown -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div class="lg:col-span-6 print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-slate-900 text-base">Peringatan Stok Menipis</h2>
+        <span id="lowStockBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">0 item</span>
+      </div>
+      <div class="overflow-x-auto max-h-72 overflow-y-auto">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-slate-50 text-slate-600 uppercase border-b">
+            <tr>
+              <th class="py-2 px-2.5">Produk</th>
+              <th class="py-2 px-2.5 text-right">Stok</th>
+              <th class="py-2 px-2.5 text-right">Min</th>
+              <th class="py-2 px-2.5 text-right">Harga Jual</th>
+            </tr>
+          </thead>
+          <tbody id="lowStockTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="lg:col-span-6 print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-slate-900 text-base">Statistik Tabel SQLite</h2>
+        <span id="dbTotalRowsBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">0 baris</span>
+      </div>
+      <div id="dbTablesGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs max-h-72 overflow-y-auto"></div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.initReportPage = async function initReportsInfoPage() {
+    const info = reportState.info || (await loadStoreHeader());
+    if (!info) return;
+    const store = info.store || {};
+    const db = info.database || {};
+    const counts = info.counts || {};
+    const fullAddr = [store.address, store.city, store.postalCode].filter(Boolean).join(', ');
+    document.getElementById('printReportMeta').textContent = `Dicetak: ${fmtDateTime(Date.now())}`;
+    document.getElementById('infoQueueBadge').textContent = `Antrean: ${store.queuePrefix || 'A'}-${store.currentQueueNumber || 0}`;
+
+    const infoRows = [
+      ['Nama Toko', store.storeName || '-'],
+      ['Tagline', store.tagline || '-'],
+      ['Alamat', fullAddr || '-'],
+      ['Telepon / Email', [store.phone, store.email].filter(Boolean).join(' • ') || '-'],
+      ['Pajak & Antrean', `Pajak ${Number(store.taxPercent || 0)}% • Prefix "${store.queuePrefix || 'A'}" (${store.autoResetQueueDaily ? 'Reset Harian Aktif' : 'Kontinu'})`],
+      ['Footer Struk', store.receiptFooter || '-']
+    ];
+    document.getElementById('storeInfoList').innerHTML = infoRows.map(([label, val]) => `
+      <div class="flex flex-col sm:flex-row sm:justify-between gap-1 py-1.5 border-b border-slate-100 last:border-0">
+        <dt class="text-xs text-slate-500 shrink-0">${escHtml(label)}</dt>
+        <dd class="text-xs sm:text-sm font-medium text-slate-800 sm:text-right break-words">${escHtml(val)}</dd>
+      </div>
+    `).join('');
+
+    document.getElementById('dbSummaryMeta').textContent =
+      `File: ${db.fileName || 'kasirku_pos.db'} (${db.sizeKb || 0} KB) • SQLite v${db.sqliteVersion || '-'} • Update: ${fmtDateTime(db.lastModifiedMs)}`;
+
+    const countTiles = [
+      ['Produk Aktif', counts.activeProducts || 0],
+      ['Kategori', counts.categories || 0],
+      ['Pelanggan', counts.customers || 0],
+      ['Supplier', counts.suppliers || 0],
+      ['Total Nota Jual', counts.sales || 0],
+      ['Total Pembelian', counts.purchases || 0],
+      ['Retur', counts.returns || 0],
+      ['Tagihan Aktif', counts.openDebts || 0]
+    ];
+    document.getElementById('entityCountsGrid').innerHTML = countTiles.map(([label, val]) => `
+      <div class="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+        <div class="text-slate-500">${escHtml(label)}</div>
+        <div class="text-base font-bold text-slate-900 tabular-nums mt-0.5">${Number(val).toLocaleString('id-ID')}</div>
+      </div>
+    `).join('');
+
+    const cashboxes = info.cashboxes || [];
+    document.getElementById('infoCashboxes').innerHTML = cashboxes.length
+      ? cashboxes.map((b) => `
+        <div class="rounded-xl border border-slate-200 p-3 bg-slate-50/70">
+          <div class="text-[11px] font-semibold text-slate-400 uppercase">${escHtml(b.type)}</div>
+          <div class="font-semibold text-slate-800 text-xs mt-0.5">${escHtml(b.name)}</div>
+          <div class="font-bold text-sm text-brand-700 tabular-nums mt-1">${fmtRp(b.balance)}</div>
+        </div>
+      `).join('')
+      : '<p class="text-xs text-slate-400">Belum ada cashbox</p>';
+
+    const ops = info.operators || [];
+    document.getElementById('infoOperators').innerHTML = ops.length
+      ? ops.map((op) => `
+        <span class="px-2.5 py-1 rounded-lg border ${op.isActive ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-slate-100 border-slate-200 text-slate-500'}">
+          ${escHtml(op.name)} (${escHtml(op.role)})
+        </span>
+      `).join('')
+      : '<span class="text-slate-400">Belum ada operator</span>';
+
+    const lowStock = info.lowStockProducts || [];
+    document.getElementById('lowStockBadge').textContent = `${lowStock.length} item`;
+    document.getElementById('lowStockTableBody').innerHTML = lowStock.length
+      ? lowStock.map((p) => `
+        <tr>
+          <td class="py-2 px-2.5">
+            <div class="font-semibold text-slate-800">${escHtml(p.name)}</div>
+            <div class="text-[11px] text-slate-400">${escHtml(p.barcode || p.sku || '-')}</div>
+          </td>
+          <td class="py-2 px-2.5 text-right font-bold text-rose-600 tabular-nums">${Number(p.stock)} ${escHtml(p.unit || 'Pcs')}</td>
+          <td class="py-2 px-2.5 text-right text-slate-500 tabular-nums">${Number(p.minStock)}</td>
+          <td class="py-2 px-2.5 text-right font-medium tabular-nums">${fmtRp(p.sellPrice)}</td>
+        </tr>
+      `).join('')
+      : '<tr><td colspan="4" class="py-6 text-center text-slate-400">Semua stok produk dalam kondisi aman.</td></tr>';
+
+    const tables = db.tables || [];
+    document.getElementById('dbTotalRowsBadge').textContent = `${Number(db.totalRows || 0).toLocaleString('id-ID')} baris`;
+    document.getElementById('dbTablesGrid').innerHTML = tables.map((t) => `
+      <div class="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 flex items-center justify-between gap-2">
+        <span class="font-mono text-slate-700 truncate">${escHtml(t.name)}</span>
+        <span class="font-bold text-slate-900 tabular-nums">${Number(t.rows)}</span>
+      </div>
+    `).join('');
+  };
+</script>
+{% endblock %}

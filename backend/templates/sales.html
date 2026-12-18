@@ -1,0 +1,71 @@
+{% extends "_panel_base.html" %}
+{% set active_page = "sales" %}
+
+{% block title %}KasirKu POS — Riwayat Penjualan{% endblock %}
+
+{% block content %}
+<div class="bg-white rounded-xl border border-slate-200 p-4">
+  <div class="flex items-center justify-between mb-3">
+    <div>
+      <h2 class="font-bold text-base text-slate-900">Riwayat Penjualan</h2>
+      <p class="text-xs text-slate-500">Daftar transaksi penjualan terakhir dan cetak ulang struk.</p>
+    </div>
+    <button type="button" onclick="window.initPage()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Muat Ulang</button>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+        <tr>
+          <th class="py-2.5 px-3">Invoice / Antrean</th>
+          <th class="py-2.5 px-3">Pelanggan</th>
+          <th class="py-2.5 px-3">Metode</th>
+          <th class="py-2.5 px-3">Status</th>
+          <th class="py-2.5 px-3 text-right">Total</th>
+          <th class="py-2.5 px-3 text-center">Detail</th>
+        </tr>
+      </thead>
+      <tbody id="salesTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function viewSaleDetail(saleId) {
+    try {
+      const res = await apiFetch(`/api/sales/${saleId}`);
+      showSaleReceipt(res.sale);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  window.initPage = async function initSalesPage() {
+    try {
+      const res = await apiFetch('/api/sales?limit=50');
+      const sales = res.sales || [];
+      const tbody = document.getElementById('salesTableBody');
+      if (!sales.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-400">Belum ada riwayat penjualan</td></tr>';
+        return;
+      }
+      tbody.innerHTML = sales.map((s) => `
+        <tr>
+          <td class="py-2.5 px-3">
+            <div class="font-semibold">${escHtml(s.invoiceNo)}</div>
+            <div class="text-xs text-slate-400">Antrean ${escHtml(s.queueNumber)} &bull; ${escHtml(formatTxDateTime(s.timestamp))}</div>
+          </td>
+          <td class="py-2.5 px-3">${escHtml(s.customerName)}</td>
+          <td class="py-2.5 px-3 text-xs">${escHtml(s.paymentMethod)}</td>
+          <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs ${s.status === 'SELESAI' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escHtml(s.status)}</span></td>
+          <td class="py-2.5 px-3 text-right font-bold">${fmtRp(s.total)}</td>
+          <td class="py-2.5 px-3 text-center"><button type="button" onclick="viewSaleDetail(${Number(s.id)})" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs">Struk</button></td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      showToast(err.message + ' — Klik "Token / Koneksi"', true);
+    }
+  };
+</script>
+{% endblock %}

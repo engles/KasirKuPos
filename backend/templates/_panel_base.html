@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%230B6E4F'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='Inter, system-ui, -apple-system, sans-serif' font-size='18' font-weight='700'%3EK%3C/text%3E%3C/svg%3E"
+  />
+  <title>{% block title %}KasirKu POS — Web Panel{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              600: '#059669',
+              700: '#047857',
+              800: '#065f46',
+              900: '#064e3b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style id="dynamicPrintStyle">
+    #receiptPrintSheet {
+      display: none;
+    }
+    @page {
+      size: 58mm auto;
+      margin: 2mm;
+    }
+    @media print {
+      body > :not(#receiptPrintSheet) {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #receiptPrintSheet {
+        display: block !important;
+        width: 54mm !important;
+        max-width: 54mm !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+        color: #000000 !important;
+        background: #ffffff !important;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+        font-size: 10px !important;
+        line-height: 1.35 !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+  <!-- Top Bar -->
+  <header class="bg-brand-800 text-white shadow-sm no-print">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center font-bold text-lg">K</div>
+        <div>
+          <h1 id="headerStoreName" class="font-bold text-base leading-tight">KasirKu POS</h1>
+          <p id="headerTagline" class="text-xs text-emerald-200">{% block subtitle %}Web Panel Kasir &amp; Sinkronisasi SQLite{% endblock %}</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span id="connBadge" class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30">
+          Belum Terhubung
+        </span>
+        <button type="button" onclick="openAuthModal()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition font-medium">
+          Token / Koneksi
+        </button>
+        <button type="button" onclick="logoutSession()" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 transition font-medium">
+          Keluar
+        </button>
+      </div>
+    </div>
+
+    <!-- Separated Page Navigation -->
+    <nav class="bg-brand-900/60 border-t border-white/10">
+      <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto text-sm">
+        <a href="/ringkasan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'summary' else 'border-transparent text-emerald-100 hover:text-white' }}">Summary</a>
+        <a href="/" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'pos' else 'border-transparent text-emerald-100 hover:text-white' }}">Kasir / POS</a>
+        <a href="/produk" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'products' else 'border-transparent text-emerald-100 hover:text-white' }}">Produk &amp; Stok</a>
+        <a href="/penjualan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'sales' else 'border-transparent text-emerald-100 hover:text-white' }}">Riwayat Penjualan</a>
+        <a href="/hutang" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'debts' else 'border-transparent text-emerald-100 hover:text-white' }}">Hutang &amp; Piutang</a>
+        <a href="/kas" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'cashbox' else 'border-transparent text-emerald-100 hover:text-white' }}">Kas &amp; Arus Uang</a>
+        <a href="/sqlite" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'sqlite' else 'border-transparent text-emerald-100 hover:text-white' }}">SQLite Explorer</a>
+        <a href="/pengaturan" class="px-4 py-2.5 font-medium border-b-2 whitespace-nowrap {{ 'border-emerald-300 text-white' if active_page == 'settings' else 'border-transparent text-emerald-100 hover:text-white' }}">Pengaturan Toko</a>
+        <a href="/laporan" class="px-4 py-2.5 font-semibold border-b-2 border-transparent text-amber-200 hover:text-white whitespace-nowrap">Informasi &amp; Laporan ↗</a>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toastBox" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print"></div>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Auth / Connection Modal -->
+  <div id="authModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl">
+      <h3 class="font-bold text-base">Konfigurasi Koneksi &amp; Bearer Token</h3>
+      <p class="text-xs text-slate-500">
+        Kosongkan API Base URL untuk menggunakan origin saat ini (disarankan saat di-hosting di PythonAnywhere).
+      </p>
+      <div>
+        <label class="text-xs text-slate-500 block mb-1">API Base URL (opsional)</label>
+        <input id="cfgBaseUrl" type="text" placeholder="Kosongkan untuk same-origin" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <label class="text-xs text-slate-500 block mb-1">KASIRKU_API_TOKEN</label>
+        <input id="cfgApiToken" type="password" placeholder="Masukkan token API" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal('authModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Batal</button>
+        <button type="button" onclick="saveAuthAndLogin()" class="px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-medium">
+          Simpan &amp; Hubungkan
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Receipt Preview Modal (Screen Only) -->
+  <div id="saleDetailModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4 no-print">
+    <div id="receiptCard" class="bg-white rounded-xl max-w-md w-full p-5 space-y-3 shadow-xl text-sm">
+      <div class="flex items-center justify-between text-[11px] text-slate-500 border-b border-slate-100 pb-1.5">
+        <span>Preview Struk (<strong id="receiptPaperBadge">58 mm</strong>)</span>
+      </div>
+      <div id="receiptModalBody" class="space-y-2 font-mono text-xs"></div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="printReceiptWithPaperSize()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium">Cetak Struk</button>
+        <button type="button" onclick="closeModal('saleDetailModal')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Receipt Print Layout -->
+  <section id="receiptPrintSheet" aria-hidden="true">
+    <div id="receiptPrintStoreHeader" style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+      <div id="printStoreName" style="font-weight:700;font-size:1.15em;">KasirKu POS</div>
+      <div id="printStoreAddress" style="font-size:0.9em;"></div>
+      <div id="printStorePhone" style="font-size:0.9em;"></div>
+    </div>
+    <div id="receiptPrintMeta" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;font-size:0.92em;"></div>
+    <div id="receiptPrintItems" style="border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;"></div>
+    <div id="receiptPrintTotals" style="margin-bottom:6px;"></div>
+    <div id="receiptPrintFooter" style="text-align:center;border-top:1px dashed #000;padding-top:6px;font-size:0.92em;"></div>
+  </section>
+
+  {% block modals %}{% endblock %}
+
+  <script>
+    const panelState = {
+      baseUrl: localStorage.getItem('kasirku_base_url') || '',
+      token: localStorage.getItem('kasirku_api_token') || '',
+      taxPercent: 0,
+      paperWidthMm: Number(localStorage.getItem('kasirku_paper_width_mm') || 58),
+      storeName: 'KasirKu POS',
+      storeAddress: '',
+      storePhone: '',
+      receiptFooter: 'Terima kasih telah berbelanja!'
+    };
+
+    function escHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    const fmtRp = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+
+    function formatTxDateTime(ts) {
+      const parsed = Number(ts);
+      const dt = Number.isFinite(parsed) && parsed > 0 ? new Date(parsed) : new Date();
+      return dt.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+
+    function applyReceiptPaperSize(widthMm) {
+      const normalized = [58, 80, 210].includes(Number(widthMm)) ? Number(widthMm) : 58;
+      panelState.paperWidthMm = normalized;
+      localStorage.setItem('kasirku_paper_width_mm', String(normalized));
+
+      const badge = document.getElementById('receiptPaperBadge');
+      if (badge) badge.textContent = `${normalized} mm`;
+
+      const selectEl = document.getElementById('cfgPaperWidthMm');
+      if (selectEl) selectEl.value = String(normalized);
+
+      const printPageSize = normalized === 210 ? '210mm auto' : `${normalized}mm auto`;
+      const printableWidthMm = normalized === 210 ? 196 : Math.max(48, normalized - 4);
+      const fontSizePx = normalized === 58 ? '10px' : (normalized === 80 ? '11px' : '12px');
+      const cardMaxWidth = normalized === 210 ? 'max-w-2xl' : (normalized === 80 ? 'max-w-lg' : 'max-w-xs');
+      const card = document.getElementById('receiptCard');
+      if (card) {
+        card.className = `bg-white rounded-xl ${cardMaxWidth} w-full p-5 space-y-3 shadow-xl text-sm`;
+      }
+
+      const styleEl = document.getElementById('dynamicPrintStyle');
+      if (styleEl) {
+        styleEl.textContent = `
+          #receiptPrintSheet { display: none; }
+          @page { size: ${printPageSize}; margin: 2mm; }
+          @media print {
+            body > :not(#receiptPrintSheet) { display: none !important; }
+            body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+            #receiptPrintSheet {
+              display: block !important;
+              width: ${printableWidthMm}mm !important;
+              max-width: ${printableWidthMm}mm !important;
+              margin: 0 auto !important;
+              padding: 0 !important;
+              color: #000000 !important;
+              background: #ffffff !important;
+              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+              font-size: ${fontSizePx} !important;
+              line-height: 1.35 !important;
+            }
+          }
+        `;
+      }
+    }
+
+    function printReceiptWithPaperSize() {
+      applyReceiptPaperSize(panelState.paperWidthMm);
+      window.print();
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toastBox');
+      el.textContent = msg;
+      el.className = `fixed bottom-4 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-sm font-medium shadow-lg no-print ${
+        isError ? 'bg-rose-600 text-white' : 'bg-brand-800 text-white'
+      }`;
+      el.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function openAuthModal() {
+      document.getElementById('cfgBaseUrl').value = panelState.baseUrl;
+      document.getElementById('cfgApiToken').value = panelState.token;
+      openModal('authModal');
+    }
+
+    function apiUrl(path) {
+      const cleanBase = (panelState.baseUrl || '').replace(/\/+$/, '');
+      return cleanBase ? cleanBase + path : path;
+    }
+
+    function setConnectedBadge(connected, label) {
+      const badge = document.getElementById('connBadge');
+      badge.textContent = label;
+      badge.className = connected
+        ? 'px-2.5 py-1 rounded-full bg-emerald-500/25 text-emerald-100 border border-emerald-300/40'
+        : 'px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30';
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = Object.assign({}, options.headers || {});
+      if (panelState.token) {
+        headers['Authorization'] = 'Bearer ' + panelState.token;
+      }
+      if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const res = await fetch(apiUrl(path), Object.assign({}, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setConnectedBadge(false, 'Perlu Token');
+      }
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setConnectedBadge(true, 'Terhubung');
+      return data;
+    }
+
+    async function loadStoreHeaderSettings() {
+      try {
+        const res = await apiFetch('/api/settings');
+        const cfg = res.settings || {};
+        panelState.taxPercent = Number(cfg.taxPercent || 0);
+        if (cfg.paperWidthMm) applyReceiptPaperSize(Number(cfg.paperWidthMm));
+        if (cfg.storeName) {
+          panelState.storeName = cfg.storeName;
+          document.getElementById('headerStoreName').textContent = cfg.storeName;
+        }
+        if (cfg.tagline) document.getElementById('headerTagline').textContent = cfg.tagline;
+        if (cfg.address !== undefined) panelState.storeAddress = cfg.address || '';
+        if (cfg.phone !== undefined) panelState.storePhone = cfg.phone || '';
+        if (cfg.receiptFooter !== undefined) panelState.receiptFooter = cfg.receiptFooter || '';
+        return cfg;
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function buildReceiptMarkup(sale) {
+      const storeTitle = panelState.storeName || document.getElementById('headerStoreName').textContent || 'KasirKu POS';
+      const txDateTime = formatTxDateTime(sale.timestamp);
+      const itemsRows = (sale.items || []).map((i) => `
+        <div style="margin-bottom:4px;">
+          <div style="font-weight:600;">${escHtml(i.productName)}</div>
+          <div style="display:flex;justify-content:space-between;gap:6px;">
+            <span>${Number(i.qty)} x ${fmtRp(i.unitPrice)}</span>
+            <span style="white-space:nowrap;">${fmtRp(i.subtotal)}</span>
+          </div>
+        </div>
+      `).join('');
+
+      const metaHtml = `
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Tanggal</span><span style="text-align:right;">${escHtml(txDateTime)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>No. Inv</span><span>${escHtml(sale.invoiceNo)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Antrean</span><span>${escHtml(sale.queueNumber)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Pelanggan</span><span>${escHtml(sale.customerName)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Kasir</span><span>${escHtml(sale.operatorName || 'Kasir')}</span></div>
+      `;
+
+      const totalsHtml = `
+        <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${fmtRp(sale.subtotal ?? sale.total)}</span></div>
+        ${Number(sale.discountAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Diskon</span><span>-${fmtRp(sale.discountAmount)}</span></div>` : ''}
+        ${Number(sale.taxAmount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Pajak</span><span>${fmtRp(sale.taxAmount)}</span></div>` : ''}
+        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:1.1em;border-top:1px dashed #000;padding-top:4px;margin-top:4px;"><span>TOTAL</span><span>${fmtRp(sale.total)}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Bayar (${escHtml(sale.paymentMethod)})</span><span>${fmtRp(sale.paidAmount)}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
+      `;
+
+      return { storeTitle, metaHtml, itemsRows, totalsHtml };
+    }
+
+    function showSaleReceipt(sale) {
+      applyReceiptPaperSize(panelState.paperWidthMm);
+      const { storeTitle, metaHtml, itemsRows, totalsHtml } = buildReceiptMarkup(sale);
+
+      document.getElementById('printStoreName').textContent = storeTitle;
+      const addrEl = document.getElementById('printStoreAddress');
+      addrEl.textContent = panelState.storeAddress || '';
+      addrEl.style.display = panelState.storeAddress ? 'block' : 'none';
+      const phoneEl = document.getElementById('printStorePhone');
+      phoneEl.textContent = panelState.storePhone ? `Telp: ${panelState.storePhone}` : '';
+      phoneEl.style.display = panelState.storePhone ? 'block' : 'none';
+
+      document.getElementById('receiptPrintMeta').innerHTML = metaHtml;
+      document.getElementById('receiptPrintItems').innerHTML = itemsRows || '<div>-</div>';
+      document.getElementById('receiptPrintTotals').innerHTML = totalsHtml;
+      document.getElementById('receiptPrintFooter').textContent = panelState.receiptFooter || 'Terima kasih telah berbelanja!';
+
+      document.getElementById('receiptModalBody').innerHTML = `
+        <div class="text-center border-b border-dashed pb-2">
+          <div class="font-bold text-sm">${escHtml(storeTitle)}</div>
+          ${panelState.storeAddress ? `<div class="text-[11px] text-slate-500">${escHtml(panelState.storeAddress)}</div>` : ''}
+        </div>
+        <div class="border-b border-dashed py-2 space-y-0.5">${metaHtml}</div>
+        <div class="border-b border-dashed py-2">${itemsRows || '<div>-</div>'}</div>
+        <div class="pt-1 space-y-0.5">${totalsHtml}</div>
+        <div class="text-center border-t border-dashed pt-2 text-[11px] text-slate-500">${escHtml(panelState.receiptFooter || '')}</div>
+      `;
+
+      openModal('saleDetailModal');
+    }
+
+    async function saveAuthAndLogin() {
+      panelState.baseUrl = document.getElementById('cfgBaseUrl').value.trim();
+      panelState.token = document.getElementById('cfgApiToken').value.trim();
+      localStorage.setItem('kasirku_base_url', panelState.baseUrl);
+      localStorage.setItem('kasirku_api_token', panelState.token);
+      closeModal('authModal');
+
+      if (panelState.token) {
+        try {
+          await fetch(apiUrl('/api/auth/login'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: panelState.token })
+          });
+        } catch (_) {}
+      }
+      await loadStoreHeaderSettings();
+      if (typeof window.initPage === 'function') {
+        await window.initPage();
+      }
+      showToast('Koneksi diperbarui');
+    }
+
+    async function logoutSession() {
+      panelState.token = '';
+      localStorage.removeItem('kasirku_api_token');
+      try {
+        await fetch(apiUrl('/api/auth/logout'), { method: 'POST' });
+      } catch (_) {}
+      setConnectedBadge(false, 'Keluar');
+      showToast('Sesi ditutup');
+    }
+
+    applyReceiptPaperSize(panelState.paperWidthMm);
+  </script>
+  {% block scripts %}{% endblock %}
+  <script>
+    (async function bootPanel() {
+      await loadStoreHeaderSettings();
+      if (typeof window.initPage === 'function') {
+        await window.initPage();
+      }
+    })();
+  </script>
+</body>
+</html>

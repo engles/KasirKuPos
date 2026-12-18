@@ -1,0 +1,92 @@
+{% extends "_panel_base.html" %}
+{% set active_page = "debts" %}
+
+{% block title %}KasirKu POS — Hutang &amp; Piutang{% endblock %}
+
+{% block content %}
+<div class="bg-white rounded-xl border border-slate-200 p-4">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div>
+      <h2 class="font-bold text-base text-slate-900">Hutang &amp; Piutang</h2>
+      <p class="text-xs text-slate-500">Catat dan lunasi tagihan pelanggan maupun kewajiban supplier.</p>
+    </div>
+    <div class="flex gap-2">
+      <select id="debtTypeFilter" onchange="window.initPage()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+        <option value="">Semua</option>
+        <option value="PIUTANG">Piutang</option>
+        <option value="HUTANG">Hutang</option>
+      </select>
+      <button type="button" onclick="window.initPage()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Refresh</button>
+    </div>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm text-left">
+      <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+        <tr>
+          <th class="py-2.5 px-3">Jenis / Referensi</th>
+          <th class="py-2.5 px-3">Pihak Terkait</th>
+          <th class="py-2.5 px-3 text-right">Total</th>
+          <th class="py-2.5 px-3 text-right">Terbayar</th>
+          <th class="py-2.5 px-3 text-right">Sisa</th>
+          <th class="py-2.5 px-3">Status</th>
+          <th class="py-2.5 px-3 text-center">Bayar</th>
+        </tr>
+      </thead>
+      <tbody id="debtsTableBody" class="divide-y divide-slate-100"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function payDebtPrompt(recordId, maxSisa) {
+    const raw = prompt(`Nominal pembayaran (Sisa: ${fmtRp(maxSisa)}):`, String(maxSisa));
+    if (!raw) return;
+    const amount = Number(raw);
+    if (!amount || amount <= 0) return;
+    try {
+      await apiFetch(`/api/debts/${recordId}/pay`, {
+        method: 'POST',
+        body: JSON.stringify({ amount, cashboxId: 1, operatorName: 'Admin Web' })
+      });
+      await window.initPage();
+      showToast('Pembayaran tercatat');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  window.initPage = async function initDebtsPage() {
+    try {
+      const type = document.getElementById('debtTypeFilter').value;
+      const q = type ? `?type=${encodeURIComponent(type)}` : '';
+      const res = await apiFetch('/api/debts' + q);
+      const records = res.records || [];
+      const tbody = document.getElementById('debtsTableBody');
+      if (!records.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400">Tidak ada data hutang / piutang</td></tr>';
+        return;
+      }
+      tbody.innerHTML = records.map((r) => {
+        const sisa = Math.max(0, Number(r.totalAmount || 0) - Number(r.paidAmount || 0));
+        return `
+          <tr>
+            <td class="py-2.5 px-3"><div class="font-semibold">${escHtml(r.type)}</div><div class="text-xs text-slate-400">${escHtml(r.refInvoiceNo || '-')}</div></td>
+            <td class="py-2.5 px-3">${escHtml(r.partnerName)}</td>
+            <td class="py-2.5 px-3 text-right">${fmtRp(r.totalAmount)}</td>
+            <td class="py-2.5 px-3 text-right">${fmtRp(r.paidAmount)}</td>
+            <td class="py-2.5 px-3 text-right font-semibold text-amber-700">${fmtRp(sisa)}</td>
+            <td class="py-2.5 px-3 text-xs">${escHtml(r.status)}</td>
+            <td class="py-2.5 px-3 text-center">
+              ${sisa > 0 ? `<button type="button" onclick="payDebtPrompt(${Number(r.id)}, ${sisa})" class="px-2.5 py-1 rounded bg-brand-700 text-white text-xs">Bayar</button>` : '<span class="text-xs text-emerald-700">Lunas</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) {
+      showToast(err.message + ' — Klik "Token / Koneksi"', true);
+    }
+  };
+</script>
+{% endblock %}

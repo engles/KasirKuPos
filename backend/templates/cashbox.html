@@ -1,0 +1,68 @@
+{% extends "_panel_base.html" %}
+{% set active_page = "cashbox" %}
+
+{% block title %}KasirKu POS — Kas &amp; Arus Uang{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div id="cashboxCards" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+  <div class="bg-white rounded-xl border border-slate-200 p-4">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="font-bold text-base text-slate-900">Mutasi Arus Kas</h3>
+      <button type="button" onclick="window.initPage()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Refresh</button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+          <tr>
+            <th class="py-2.5 px-3">Kasbox</th>
+            <th class="py-2.5 px-3">Arus</th>
+            <th class="py-2.5 px-3">Kategori</th>
+            <th class="py-2.5 px-3">Keterangan</th>
+            <th class="py-2.5 px-3 text-right">Nominal</th>
+          </tr>
+        </thead>
+        <tbody id="cashflowsTableBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.initPage = async function initCashboxPage() {
+    try {
+      const [boxRes, flowRes] = await Promise.all([
+        apiFetch('/api/cashboxes'),
+        apiFetch('/api/cashflows?limit=50')
+      ]);
+      const boxes = boxRes.cashboxes || [];
+      document.getElementById('cashboxCards').innerHTML = boxes.length
+        ? boxes.map((b) => `
+          <div class="bg-white rounded-xl border border-slate-200 p-4">
+            <div class="text-xs text-slate-500">${escHtml(b.type)}</div>
+            <div class="font-bold text-slate-800 mt-0.5">${escHtml(b.name)}</div>
+            <div class="text-lg font-bold text-brand-800 mt-2">${fmtRp(b.balance)}</div>
+          </div>
+        `).join('')
+        : '<div class="col-span-full bg-white rounded-xl border border-slate-200 p-4 text-sm text-slate-400">Belum ada cashbox</div>';
+
+      const flows = flowRes.cashflows || [];
+      document.getElementById('cashflowsTableBody').innerHTML = flows.length
+        ? flows.map((f) => `
+          <tr>
+            <td class="py-2 px-3">${escHtml(f.cashboxName)}</td>
+            <td class="py-2 px-3"><span class="px-2 py-0.5 rounded text-xs ${f.type === 'IN' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${escHtml(f.type)}</span></td>
+            <td class="py-2 px-3 text-xs">${escHtml(f.category)}</td>
+            <td class="py-2 px-3 text-xs text-slate-600">${escHtml(f.description)}</td>
+            <td class="py-2 px-3 text-right font-semibold">${fmtRp(f.amount)}</td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="py-8 text-center text-slate-400">Belum ada mutasi arus kas</td></tr>';
+    } catch (err) {
+      showToast(err.message + ' — Klik "Token / Koneksi"', true);
+    }
+  };
+</script>
+{% endblock %}

@@ -1,0 +1,170 @@
+{% extends "_reports_base.html" %}
+{% set active_report = "sales" %}
+{% set show_period_filter = true %}
+
+{% block title %}KasirKu POS — Laporan Penjualan &amp; Laba{% endblock %}
+{% block print_title %}LAPORAN PENJUALAN &amp; LABA USAHA{% endblock %}
+
+{% block content %}
+<section id="sec-sales" class="space-y-4">
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Daily Revenue Trend -->
+    <div class="lg:col-span-7 print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="font-bold text-slate-900 text-base">Tren Penjualan &amp; Laba Harian</h2>
+          <p class="text-xs text-slate-500">Maksimal 14 hari aktif terakhir sesuai filter</p>
+        </div>
+        <span id="periodLabelBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-brand-700 border border-emerald-200">Hari Ini</span>
+      </div>
+      <div id="dailyChartBox" class="pt-2"></div>
+    </div>
+
+    <!-- Payment Breakdown + Top 5 -->
+    <div class="lg:col-span-5 space-y-4">
+      <div class="print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+        <h2 class="font-bold text-slate-900 text-base">Ringkasan Metode Pembayaran</h2>
+        <div id="paymentBreakdownBox" class="space-y-2.5 text-xs"></div>
+      </div>
+
+      <div class="print-card bg-white rounded-2xl border border-emerald-200 bg-emerald-50/30 p-5 shadow-xs space-y-3">
+        <h2 class="font-bold text-slate-900 text-base">Barang Paling Banyak Terjual</h2>
+        <div id="topSellingBox" class="space-y-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-Item Sales Table -->
+  <div class="print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="font-bold text-slate-900 text-base">Rincian Penjualan Per Item</h2>
+        <p class="text-xs text-slate-500">Menampilkan qty bersih, harga beli rata-rata, harga jual rata-rata, modal, omzet, dan laba per produk</p>
+      </div>
+      <span id="itemCountBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">0 item</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs sm:text-sm text-left">
+        <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+          <tr>
+            <th class="py-2.5 px-3">No</th>
+            <th class="py-2.5 px-3">Nama Barang</th>
+            <th class="py-2.5 px-3 text-right">Qty</th>
+            <th class="py-2.5 px-3 text-right">Harga Beli</th>
+            <th class="py-2.5 px-3 text-right">Harga Jual</th>
+            <th class="py-2.5 px-3 text-right">Total Modal</th>
+            <th class="py-2.5 px-3 text-right">Total Jual</th>
+            <th class="py-2.5 px-3 text-right">Laba</th>
+          </tr>
+        </thead>
+        <tbody id="itemSummaryBody" class="divide-y divide-slate-100 tabular-nums"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.initReportPage = async function initReportsSalesPage() {
+    const qs = buildReportQueryString();
+    const res = await apiFetch('/api/reports/summary?' + qs);
+    const report = res.report || {};
+    const s = report.summary || {};
+    const periodLabel = PERIOD_LABELS[report.period] || report.period || 'Hari Ini';
+    document.getElementById('periodLabelBadge').textContent = periodLabel;
+    document.getElementById('printReportMeta').textContent =
+      `Periode: ${periodLabel} • Dicetak: ${fmtDateTime(report.generatedAtMs)}`;
+
+    const series = report.dailySeries || [];
+    const chartBox = document.getElementById('dailyChartBox');
+    if (!series.length) {
+      chartBox.innerHTML = '<div class="py-10 text-center text-xs text-slate-400">Belum ada data penjualan pada periode ini.</div>';
+    } else {
+      const maxRev = Math.max(1, ...series.map((d) => Number(d.revenue || 0)));
+      chartBox.innerHTML = `
+        <div class="space-y-2.5">
+          ${series.map((d) => {
+            const pct = Math.max(3, Math.round((Number(d.revenue || 0) / maxRev) * 100));
+            const profitPct = Math.max(0, Math.round((Math.max(0, Number(d.profit || 0)) / maxRev) * 100));
+            return `
+              <div class="space-y-1">
+                <div class="flex justify-between text-xs">
+                  <span class="font-medium text-slate-700">${escHtml(d.date)} <span class="text-slate-400">(${Number(d.salesCount)} nota)</span></span>
+                  <span class="tabular-nums font-semibold text-slate-800">${fmtRp(d.revenue)} <span class="text-emerald-700 font-normal">(Laba ${fmtRp(d.profit)})</span></span>
+                </div>
+                <div class="w-full h-3 rounded-full bg-slate-100 overflow-hidden relative">
+                  <div class="h-full bg-brand-700/35 rounded-full" style="width:${pct}%"></div>
+                  <div class="h-full bg-brand-700 rounded-full absolute left-0 top-0" style="width:${Math.min(pct, profitPct)}%"></div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="mt-3 flex gap-4 text-[11px] text-slate-500">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-brand-700/35"></span> Omzet</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-brand-700"></span> Laba</span>
+        </div>
+      `;
+    }
+
+    const payments = report.paymentBreakdown || [];
+    const totalInvoice = Math.max(1, Number(s.totalInvoiceAmount || 0));
+    document.getElementById('paymentBreakdownBox').innerHTML = payments.length
+      ? payments.map((p) => {
+        const share = Math.min(100, Math.max(0, Math.round((Number(p.total || 0) / totalInvoice) * 100)));
+        return `
+          <div class="space-y-1">
+            <div class="flex justify-between">
+              <span class="font-semibold text-slate-700">${escHtml(p.method)} (${Number(p.count)}x)</span>
+              <span class="tabular-nums font-bold text-slate-900">${fmtRp(p.total)} (${share}%)</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full bg-brand-700 rounded-full" style="width:${share}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('')
+      : '<p class="text-slate-400 py-2">Belum ada transaksi pembayaran.</p>';
+
+    const top = report.topSellingProducts || [];
+    document.getElementById('topSellingBox').innerHTML = top.length
+      ? top.map((row, idx) => `
+        <div class="rounded-xl bg-white border ${idx === 0 ? 'border-brand-700/50' : 'border-slate-200'} p-2.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${idx === 0 ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-700'}">#${idx + 1}</span>
+              <span class="font-semibold text-slate-900 truncate">${escHtml(row.productName)}</span>
+            </div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Beli ${fmtRp(row.avgBuyPrice)} • Jual ${fmtRp(row.avgSellPrice)}</div>
+          </div>
+          <div class="text-right shrink-0 tabular-nums">
+            <div class="font-bold text-brand-700">${Number(row.netQty)} pcs</div>
+            <div class="text-[11px] text-emerald-700 font-semibold">Laba ${fmtRp(row.totalProfit)}</div>
+          </div>
+        </div>
+      `).join('')
+      : '<p class="text-slate-400 py-2">Belum ada barang terjual.</p>';
+
+    const items = report.itemSummaries || [];
+    document.getElementById('itemCountBadge').textContent = `${items.length} item`;
+    document.getElementById('itemSummaryBody').innerHTML = items.length
+      ? items.map((r, idx) => `
+        <tr>
+          <td class="py-2.5 px-3 text-slate-500">${idx + 1}</td>
+          <td class="py-2.5 px-3">
+            <div class="font-semibold text-slate-900">${escHtml(r.productName)}</div>
+            <div class="text-[11px] text-slate-400">${escHtml(r.barcode || '-')}${r.returnedQty > 0 ? ` • Retur: ${Number(r.returnedQty)} pcs` : ''}</div>
+          </td>
+          <td class="py-2.5 px-3 text-right font-semibold">${Number(r.netQty)} pcs</td>
+          <td class="py-2.5 px-3 text-right text-slate-600">${fmtRp(r.avgBuyPrice)}</td>
+          <td class="py-2.5 px-3 text-right font-medium text-brand-700">${fmtRp(r.avgSellPrice)}</td>
+          <td class="py-2.5 px-3 text-right text-slate-600">${fmtRp(r.totalCost)}</td>
+          <td class="py-2.5 px-3 text-right font-semibold">${fmtRp(r.totalSell)}</td>
+          <td class="py-2.5 px-3 text-right font-bold ${Number(r.totalProfit) >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fmtRp(r.totalProfit)}</td>
+        </tr>
+      `).join('')
+      : '<tr><td colspan="8" class="py-8 text-center text-slate-400">Belum ada data penjualan item pada periode ini.</td></tr>';
+  };
+</script>
+{% endblock %}

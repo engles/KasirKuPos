@@ -1,0 +1,131 @@
+{% extends "_reports_base.html" %}
+{% set active_report = "invoices" %}
+{% set show_period_filter = true %}
+
+{% block title %}KasirKu POS — Laporan Per Nota{% endblock %}
+{% block print_title %}LAPORAN PER NOTA (URUTAN ANTRIAN DESCENDING){% endblock %}
+
+{% block content %}
+<section id="sec-invoices" class="print-card bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h2 class="font-bold text-slate-900 text-base">Laporan Per Nota (Urutan Antrian Descending)</h2>
+      <p class="text-xs text-slate-500">Diurutkan dari nomor antrian terbesar ke terkecil</p>
+    </div>
+    <span id="invoiceCountBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">0 nota</span>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs sm:text-sm text-left">
+      <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+        <tr>
+          <th class="py-2.5 px-3">Antrian</th>
+          <th class="py-2.5 px-3">No. Nota &amp; Waktu</th>
+          <th class="py-2.5 px-3">Pelanggan &amp; Kasir</th>
+          <th class="py-2.5 px-3">Metode</th>
+          <th class="py-2.5 px-3">Status</th>
+          <th class="py-2.5 px-3 text-right">Total</th>
+          <th class="py-2.5 px-3 text-center no-print">Aksi</th>
+        </tr>
+      </thead>
+      <tbody id="salesInvoicesBody" class="divide-y divide-slate-100 tabular-nums"></tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block modals %}
+<div id="invoiceModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-50 p-4">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 shadow-xl text-sm">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+      <h3 class="font-bold text-base text-slate-900">Rincian Nota Penjualan</h3>
+      <button type="button" onclick="closeModal('invoiceModal')" class="text-slate-400 hover:text-slate-700 px-2 py-1 no-print">✕</button>
+    </div>
+    <div id="invoiceModalBody" class="space-y-2 text-xs font-mono"></div>
+    <div class="flex justify-end gap-2 pt-2 no-print">
+      <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold">Cetak</button>
+      <button type="button" onclick="closeModal('invoiceModal')" class="px-3.5 py-2 rounded-xl bg-slate-100 text-xs font-semibold">Tutup</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function openSaleModal(saleId) {
+    const sales = (reportState.report && reportState.report.sales) || [];
+    const sale = sales.find((s) => Number(s.id) === Number(saleId));
+    if (!sale) return;
+    const storeName = (reportState.info && reportState.info.store && reportState.info.store.storeName) || 'KasirKu POS';
+    const itemsHtml = (sale.items || []).map((it) => {
+      const netQty = Math.max(0, Number(it.qty || 0) - Number(it.returnedQty || 0));
+      const profit = (Number(it.unitPrice || 0) - Number(it.costPrice || 0)) * netQty;
+      return `
+        <div class="py-1 border-b border-dashed border-slate-200">
+          <div class="flex justify-between font-semibold text-slate-800">
+            <span>${escHtml(it.productName)} (${Number(it.qty)} x ${fmtRp(it.unitPrice)})</span>
+            <span>${fmtRp(it.subtotal)}</span>
+          </div>
+          <div class="text-[11px] text-slate-500">Beli: ${fmtRp(it.costPrice)} • Laba: ${fmtRp(profit)}</div>
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('invoiceModalBody').innerHTML = `
+      <div class="text-center border-b border-dashed border-slate-300 pb-2">
+        <div class="font-bold text-sm text-slate-900">${escHtml(storeName)}</div>
+        <div>${escHtml(sale.invoiceNo)} • Antrian: ${escHtml(sale.queueNumber || '-')}</div>
+        <div class="text-slate-500">${escHtml(fmtDateTime(sale.timestamp))}</div>
+        <div>Pelanggan: ${escHtml(sale.customerName)} • Kasir: ${escHtml(sale.operatorName)}</div>
+      </div>
+      <div class="py-1">${itemsHtml || '<div class="text-slate-400">Tanpa item</div>'}</div>
+      <div class="space-y-1 pt-1 border-t border-dashed border-slate-300">
+        <div class="flex justify-between"><span>Subtotal</span><span>${fmtRp(sale.subtotal)}</span></div>
+        ${Number(sale.discountAmount || 0) > 0 ? `<div class="flex justify-between text-rose-600"><span>Diskon</span><span>-${fmtRp(sale.discountAmount)}</span></div>` : ''}
+        ${Number(sale.taxAmount || 0) > 0 ? `<div class="flex justify-between"><span>Pajak</span><span>${fmtRp(sale.taxAmount)}</span></div>` : ''}
+        <div class="flex justify-between font-bold text-sm text-slate-900 pt-1"><span>TOTAL</span><span>${fmtRp(sale.total)}</span></div>
+        <div class="flex justify-between"><span>Bayar (${escHtml(sale.paymentMethod)})</span><span>${fmtRp(sale.paidAmount)}</span></div>
+        <div class="flex justify-between"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
+      </div>
+    `;
+    openModal('invoiceModal');
+  }
+
+  window.initReportPage = async function initReportsInvoicesPage() {
+    const qs = buildReportQueryString();
+    const res = await apiFetch('/api/reports/summary?' + qs);
+    const report = res.report || {};
+    reportState.report = report;
+    const periodLabel = PERIOD_LABELS[report.period] || report.period || 'Hari Ini';
+    document.getElementById('printReportMeta').textContent =
+      `Periode: ${periodLabel} • Dicetak: ${fmtDateTime(report.generatedAtMs)}`;
+
+    const sales = report.sales || [];
+    document.getElementById('invoiceCountBadge').textContent = `${sales.length} nota`;
+    document.getElementById('salesInvoicesBody').innerHTML = sales.length
+      ? sales.map((sale) => `
+        <tr>
+          <td class="py-2.5 px-3">
+            <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-brand-700 font-bold text-xs">${escHtml(sale.queueNumber || '-')}</span>
+          </td>
+          <td class="py-2.5 px-3">
+            <div class="font-semibold text-slate-900">${escHtml(sale.invoiceNo)}</div>
+            <div class="text-[11px] text-slate-400">${escHtml(fmtDateTime(sale.timestamp))}</div>
+          </td>
+          <td class="py-2.5 px-3">
+            <div class="text-slate-800 font-medium">${escHtml(sale.customerName)}</div>
+            <div class="text-[11px] text-slate-400">Kasir: ${escHtml(sale.operatorName)}</div>
+          </td>
+          <td class="py-2.5 px-3 text-xs font-medium">${escHtml(sale.paymentMethod)}</td>
+          <td class="py-2.5 px-3">
+            <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${sale.status === 'SELESAI' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escHtml(sale.status)}</span>
+          </td>
+          <td class="py-2.5 px-3 text-right font-bold text-slate-900">${fmtRp(sale.total)}</td>
+          <td class="py-2.5 px-3 text-center no-print">
+            <button type="button" onclick="openSaleModal(${Number(sale.id)})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium">Detail</button>
+          </td>
+        </tr>
+      `).join('')
+      : '<tr><td colspan="7" class="py-8 text-center text-slate-400">Belum ada nota penjualan pada periode ini.</td></tr>';
+  };
+</script>
+{% endblock %}

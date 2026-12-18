@@ -1,0 +1,97 @@
+{% extends "_panel_base.html" %}
+{% set active_page = "settings" %}
+
+{% block title %}KasirKu POS — Pengaturan Toko{% endblock %}
+
+{% block content %}
+<form onsubmit="saveStoreSettings(event)" class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+  <h2 class="md:col-span-2 font-bold text-base mb-1">Pengaturan Toko &amp; Kertas Struk</h2>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Nama Toko</label>
+    <input id="cfgStoreName" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Tagline</label>
+    <input id="cfgTagline" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Telepon</label>
+    <input id="cfgPhone" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Pajak (%)</label>
+    <input id="cfgTaxPercent" type="number" step="0.1" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Prefix Antrean</label>
+    <input id="cfgQueuePrefix" type="text" maxlength="5" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Ukuran Kertas Struk</label>
+    <select id="cfgPaperWidthMm" onchange="applyReceiptPaperSize(Number(this.value))" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+      <option value="58">Thermal 58 mm (Struk Kecil)</option>
+      <option value="80">Thermal 80 mm (Struk Standar)</option>
+      <option value="210">A4 / Kertas Lebar (210 mm)</option>
+    </select>
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Footer Struk</label>
+    <input id="cfgReceiptFooter" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Alamat</label>
+    <input id="cfgAddress" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
+  <div class="md:col-span-2 flex justify-end pt-2">
+    <button type="submit" class="px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-medium text-sm">
+      Simpan Pengaturan
+    </button>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function saveStoreSettings(e) {
+    e.preventDefault();
+    const paperWidthMm = Number(document.getElementById('cfgPaperWidthMm').value || 58);
+    const payload = {
+      storeName: document.getElementById('cfgStoreName').value.trim(),
+      tagline: document.getElementById('cfgTagline').value.trim(),
+      phone: document.getElementById('cfgPhone').value.trim(),
+      taxPercent: Number(document.getElementById('cfgTaxPercent').value || 0),
+      queuePrefix: document.getElementById('cfgQueuePrefix').value.trim() || 'A',
+      paperWidthMm,
+      receiptFooter: document.getElementById('cfgReceiptFooter').value.trim(),
+      address: document.getElementById('cfgAddress').value.trim()
+    };
+    try {
+      await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
+      applyReceiptPaperSize(paperWidthMm);
+      await loadStoreHeaderSettings();
+      showToast(`Pengaturan toko & kertas struk (${paperWidthMm} mm) disimpan`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  window.initPage = async function initSettingsPage() {
+    try {
+      const res = await apiFetch('/api/settings');
+      const s = res.settings || {};
+      document.getElementById('cfgStoreName').value = s.storeName || '';
+      document.getElementById('cfgTagline').value = s.tagline || '';
+      document.getElementById('cfgPhone').value = s.phone || '';
+      document.getElementById('cfgTaxPercent').value = s.taxPercent ?? 0;
+      document.getElementById('cfgQueuePrefix').value = s.queuePrefix || 'A';
+      const pw = [58, 80, 210].includes(Number(s.paperWidthMm)) ? Number(s.paperWidthMm) : panelState.paperWidthMm;
+      document.getElementById('cfgPaperWidthMm').value = String(pw);
+      applyReceiptPaperSize(pw);
+      document.getElementById('cfgReceiptFooter').value = s.receiptFooter || '';
+      document.getElementById('cfgAddress').value = s.address || '';
+    } catch (err) {
+      showToast(err.message + ' — Klik "Token / Koneksi"', true);
+    }
+  };
+</script>
+{% endblock %}
