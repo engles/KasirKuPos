@@ -15,6 +15,7 @@ from security import is_bearer_authorized, resolve_confined_path
 load_dotenv()
 load_dotenv(os.path.join('/home/kasirkupos/backend/','.env'))
 
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, "data", "kasirku_pos.db")
 
@@ -85,10 +86,10 @@ def create_app() -> Flask:
     @app.get("/")
     def index():
         return render_template("index.html")
-
+        
     @app.get("/web")
     def indexweb():
-        return render_template("index.html")
+        return render_template("kasirku_pos_web.html")
 
     @app.post("/api/auth/login")
     def web_login():
@@ -408,12 +409,19 @@ def create_app() -> Flask:
             "taxPercent",
             "queuePrefix",
             "autoResetQueueDaily",
+            "paperWidthMm",
             "receiptFooter",
         }
         updates = {}
         for k, v in payload.items():
             if k in allowed and isinstance(v, (str, int, float, bool)):
-                updates[k] = int(v) if isinstance(v, bool) else v
+                if k == "paperWidthMm":
+                    pw = int(v)
+                    if pw not in {58, 80, 210}:
+                        return jsonify({"ok": False, "error": "Ukuran kertas struk harus 58, 80, atau 210 mm"}), 400
+                    updates[k] = pw
+                else:
+                    updates[k] = int(v) if isinstance(v, bool) else v
         if not updates:
             return jsonify({"ok": False, "error": "Tidak ada field pengaturan yang diperbarui"}), 400
 
@@ -430,6 +438,10 @@ def create_app() -> Flask:
 
 
 app = create_app()
+
+from flask_cors import CORS
+
+CORS(app, resources={r"/api/*": {"origins": "*"}, r"/health": {"origins": "*"}})
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
