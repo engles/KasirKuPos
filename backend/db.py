@@ -1,14 +1,17 @@
 """Database access layer and atomic POS operations for KasirKu POS Flask backend."""
 
 from contextlib import contextmanager
-from datetime import datetime
+import csv
+from datetime import datetime, timedelta
 import errno
+import io
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from schema import SCHEMA_SQL
 from security import is_read_only_sql, is_valid_identifier, validate_uploaded_sqlite
@@ -565,3 +568,424 @@ def pay_debt_or_receivable(db_path: str, record_id: int, amount: int, cashbox_id
         except Exception:
             conn.execute("ROLLBACK")
             raise
+
+
+def _extract_queue_seq(queue_number: str) -> int:
+    trimmed = (queue_number or "").strip()
+    if not trimmed:
+        return -1
+    tail = trimmed.rsplit("-", 1)[-1]
+    digits = "".join(ch for ch in tail if ch.isdigit())
+    if digits:
+        return int(digits)
+    all_digits = "".join(ch for ch in trimmed if ch.isdigit())
+    return int(all_digits) if all_digits else -1
+
+
+def _resolve_period_bounds(
+    period: str,
+    start_date: str = "",
+    end_date: str = "",
+) -> Tuple[str, Optional[int], Optional[int]]:
+    clean_period = (period or "hari_ini").strip().lower()
+    now_dt = datetime.now()
+
+    if clean_period == "kustom" and (start_date or end_date):
+        try:
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d") if start_date else datetime(2000, 1, 1)
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d") if end_date else now_dt
+            if end_dt < start_dt:
+                start_dt, end_dt = end_dt, start_dt
+            end_exclusive = end_dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            return (
+                "kustom",
+                int(start_dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000),
+                int(end_exclusive.timestamp() * 1000),
+            )
+        except ValueError:
+            clean_period = "hari_ini"
+
+    if clean_period == "hari_ini":
+        start_dt = datetime(now_dt.year, now_dt.month, now_dt.day)
+        end_dt = start_dt + timedelta(days=1)
+        return ("hari_ini", int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000))
+
+    if clean_period == "bulan_ini":
+        start_dt = datetime(now_dt.year, now_dt.month, 1)
+        if now_dt.month == 12:
+            end_dt = datetime(now_dt.year + 1, 1, 1)
+        else:
+            end_dt = datetime(now_dt.year, now_dt.month + 1, 1)
+        return ("bulan_ini", int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000))
+
+    if clean_period == "tahun_ini":
+        start_dt = datetime(now_dt.year, 1, 1)
+        end_dt = datetime(now_dt.year + 1, 1, 1)
+        return ("tahun_ini", int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000))
+
+    return ("semua", None, None)
+
+
+def get_store_and_system_info(db_path: str) -> Dict[str, Any]:
+    """Return comprehensive store profile, database health, inventory alerts, and cashboxes."""
+    ensure_db_initialized(db_path)
+    real_path = os.path.realpath(db_path)
+    db_size_bytes = os.path.getsize(real_path) if os.path.isfile(real_path) else 0
+    db_mtime_ms = int(os.path.getmtime(real_path) * 1000) if os.path.isfile(real_path) else 0
+
+    tables = inspect_tables(real_path)
+    total_rows = sum(int(t["rows"]) for t in tables)
+
+    with open_ro_connection(real_path) as conn:
+        settings_row = conn.execute("SELECT * FROM store_settings WHERE id = 1").fetchone()
+        settings = row_to_dict(settings_row) if settings_row else {}
+        cashboxes = [row_to_dict(r) for r in conn.execute("SELECT * FROM cashboxes ORDER BY id ASC").fetchall()]
+        operators = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT id, name, username, role, isActive FROM operators ORDER BY id ASC"
+            ).fetchall()
+        ]
+        low_stock_products = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT id, name, barcode, sku, stock, minStock, unit, sellPrice "
+                "FROM products WHERE isActive = 1 AND stock <= minStock "
+                "ORDER BY stock ASC, name ASC LIMIT 50"
+            ).fetchall()
+        ]
+        counts = {
+            "activeProducts": int(conn.execute("SELECT COUNT(*) FROM products WHERE isActive = 1").fetchone()[0]),
+            "categories": int(conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]),
+            "customers": int(conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0]),
+            "suppliers": int(conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0]),
+            "sales": int(conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0]),
+            "purchases": int(conn.execute("SELECT COUNT(*) FROM purchases").fetchone()[0]),
+            "returns": int(conn.execute("SELECT COUNT(*) FROM returns").fetchone()[0]),
+            "openDebts": int(
+                conn.execute("SELECT COUNT(*) FROM debts_receivables WHERE status != 'LUNAS'").fetchone()[0]
+            ),
+        }
+
+    return {
+        "store": settings,
+        "database": {
+            "fileName": os.path.basename(real_path),
+            "sizeBytes": int(db_size_bytes),
+            "sizeKb": round(db_size_bytes / 1024.0, 1),
+            "lastModifiedMs": db_mtime_ms,
+            "sqliteVersion": sqlite3.sqlite_version,
+            "tableCount": len(tables),
+            "totalRows": total_rows,
+            "tables": tables,
+        },
+        "counts": counts,
+        "cashboxes": cashboxes,
+        "operators": operators,
+        "lowStockProducts": low_stock_products,
+    }
+
+
+def get_sales_and_profit_report(
+    db_path: str,
+    period: str = "hari_ini",
+    search: str = "",
+    start_date: str = "",
+    end_date: str = "",
+) -> Dict[str, Any]:
+    """Build complete daily/period sales, profit, top-selling, payment, and queue-sorted invoice report."""
+    ensure_db_initialized(db_path)
+    resolved_period, start_ms, end_ms = _resolve_period_bounds(period, start_date, end_date)
+    q = (search or "").strip().lower()
+
+    with open_ro_connection(db_path) as conn:
+        if start_ms is not None and end_ms is not None:
+            sales_rows = conn.execute(
+                "SELECT * FROM sales WHERE timestamp >= ? AND timestamp < ?",
+                (start_ms, end_ms),
+            ).fetchall()
+            expense_total = int(
+                conn.execute(
+                    "SELECT COALESCE(SUM(amount), 0) FROM cash_flows "
+                    "WHERE timestamp >= ? AND timestamp < ? "
+                    "AND category IN ('PENGELUARAN_UMUM', 'PENGELUARAN_PENGIRIMAN')",
+                    (start_ms, end_ms),
+                ).fetchone()[0]
+            )
+            purchase_total = int(
+                conn.execute(
+                    "SELECT COALESCE(SUM(total), 0) FROM purchases WHERE timestamp >= ? AND timestamp < ?",
+                    (start_ms, end_ms),
+                ).fetchone()[0]
+            )
+        else:
+            sales_rows = conn.execute("SELECT * FROM sales").fetchall()
+            expense_total = int(
+                conn.execute(
+                    "SELECT COALESCE(SUM(amount), 0) FROM cash_flows "
+                    "WHERE category IN ('PENGELUARAN_UMUM', 'PENGELUARAN_PENGIRIMAN')"
+                ).fetchone()[0]
+            )
+            purchase_total = int(
+                conn.execute("SELECT COALESCE(SUM(total), 0) FROM purchases").fetchone()[0]
+            )
+
+        all_sales = [row_to_dict(r) for r in sales_rows]
+        sale_ids = [int(s["id"]) for s in all_sales]
+        items_by_sale: Dict[int, List[Dict[str, Any]]] = {}
+        if sale_ids:
+            placeholders = ",".join("?" for _ in sale_ids)
+            item_rows = conn.execute(
+                f"SELECT * FROM sale_items WHERE saleId IN ({placeholders}) ORDER BY id ASC",
+                sale_ids,
+            ).fetchall()
+            for row in item_rows:
+                d = row_to_dict(row)
+                items_by_sale.setdefault(int(d["saleId"]), []).append(d)
+
+        total_cash = int(conn.execute("SELECT COALESCE(SUM(balance), 0) FROM cashboxes").fetchone()[0])
+        total_piutang = int(
+            conn.execute(
+                "SELECT COALESCE(SUM(MAX(totalAmount - paidAmount, 0)), 0) "
+                "FROM debts_receivables WHERE type = 'PIUTANG'"
+            ).fetchone()[0]
+        )
+        total_hutang = int(
+            conn.execute(
+                "SELECT COALESCE(SUM(MAX(totalAmount - paidAmount, 0)), 0) "
+                "FROM debts_receivables WHERE type = 'HUTANG'"
+            ).fetchone()[0]
+        )
+        cashboxes = [row_to_dict(r) for r in conn.execute("SELECT * FROM cashboxes ORDER BY id ASC").fetchall()]
+        recent_cashflows = [
+            row_to_dict(r)
+            for r in conn.execute("SELECT * FROM cash_flows ORDER BY timestamp DESC LIMIT 25").fetchall()
+        ]
+
+    filtered_sales: List[Dict[str, Any]] = []
+    for sale in all_sales:
+        sale_items = items_by_sale.get(int(sale["id"]), [])
+        if q:
+            sale_match = (
+                q in str(sale.get("invoiceNo", "")).lower()
+                or q in str(sale.get("queueNumber", "")).lower()
+                or q in str(sale.get("customerName", "")).lower()
+                or q in str(sale.get("operatorName", "")).lower()
+                or q in str(sale.get("paymentMethod", "")).lower()
+            )
+            item_match = any(
+                q in str(it.get("productName", "")).lower() or q in str(it.get("barcode", "")).lower()
+                for it in sale_items
+            )
+            if not (sale_match or item_match):
+                continue
+        sale_copy = dict(sale)
+        sale_copy["items"] = sale_items
+        filtered_sales.append(sale_copy)
+
+    # Sort descending by numeric queue sequence, then queue label, then timestamp, then id
+    filtered_sales.sort(
+        key=lambda s: (
+            _extract_queue_seq(str(s.get("queueNumber", ""))),
+            str(s.get("queueNumber", "")).strip().upper(),
+            int(s.get("timestamp", 0)),
+            int(s.get("id", 0)),
+        ),
+        reverse=True,
+    )
+
+    # Aggregate items across filtered sales (matching SalesReportAggregator semantics)
+    grouped_items: Dict[str, Dict[str, Any]] = {}
+    payment_map: Dict[str, Dict[str, Any]] = {}
+    daily_map: Dict[str, Dict[str, Any]] = {}
+    total_discount = 0
+    total_tax = 0
+    total_invoice_amount = 0
+
+    for sale in filtered_sales:
+        total_discount += int(sale.get("discountAmount", 0))
+        total_tax += int(sale.get("taxAmount", 0))
+        total_invoice_amount += int(sale.get("total", 0))
+
+        pm = str(sale.get("paymentMethod", "TUNAI") or "TUNAI").upper()
+        pm_entry = payment_map.setdefault(pm, {"method": pm, "count": 0, "total": 0})
+        pm_entry["count"] += 1
+        pm_entry["total"] += int(sale.get("total", 0))
+
+        ts_ms = int(sale.get("timestamp", 0))
+        day_label = datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y-%m-%d") if ts_ms > 0 else "Unknown"
+        day_entry = daily_map.setdefault(
+            day_label, {"date": day_label, "salesCount": 0, "revenue": 0, "cost": 0, "profit": 0}
+        )
+        day_entry["salesCount"] += 1
+
+        sale_matches_directly = bool(q) and (
+            q in str(sale.get("invoiceNo", "")).lower()
+            or q in str(sale.get("queueNumber", "")).lower()
+            or q in str(sale.get("customerName", "")).lower()
+            or q in str(sale.get("operatorName", "")).lower()
+            or q in str(sale.get("paymentMethod", "")).lower()
+        )
+
+        for it in sale.get("items", []):
+            if q and not sale_matches_directly:
+                if q not in str(it.get("productName", "")).lower() and q not in str(it.get("barcode", "")).lower():
+                    continue
+            pid = int(it.get("productId", 0))
+            pname = str(it.get("productName", ""))
+            key = f"ID:{pid}" if pid > 0 else f"NAME:{pname.lower()}"
+            qty = int(it.get("qty", 0))
+            ret = int(it.get("returnedQty", 0))
+            net = max(0, qty - ret)
+            unit_price = int(it.get("unitPrice", 0))
+            cost_price = int(it.get("costPrice", 0))
+            line_sell = int(it.get("subtotal", unit_price * qty)) if ret <= 0 else unit_price * net
+            line_cost = cost_price * net
+
+            day_entry["revenue"] += line_sell
+            day_entry["cost"] += line_cost
+            day_entry["profit"] += line_sell - line_cost
+
+            agg = grouped_items.setdefault(
+                key,
+                {
+                    "productId": pid,
+                    "productName": pname,
+                    "barcode": str(it.get("barcode", "")),
+                    "qtySold": 0,
+                    "returnedQty": 0,
+                    "netQty": 0,
+                    "totalSell": 0,
+                    "totalCost": 0,
+                    "_lastUnitPrice": unit_price,
+                    "_lastCostPrice": cost_price,
+                },
+            )
+            agg["qtySold"] += qty
+            agg["returnedQty"] += ret
+            agg["netQty"] += net
+            agg["totalSell"] += line_sell
+            agg["totalCost"] += line_cost
+
+    item_summaries: List[Dict[str, Any]] = []
+    for agg in grouped_items.values():
+        net_qty = agg["netQty"]
+        total_sell = agg["totalSell"]
+        total_cost = agg["totalCost"]
+        total_profit = total_sell - total_cost
+        avg_sell = (total_sell // net_qty) if net_qty > 0 else agg["_lastUnitPrice"]
+        avg_buy = (total_cost // net_qty) if net_qty > 0 else agg["_lastCostPrice"]
+        item_summaries.append(
+            {
+                "productId": agg["productId"],
+                "productName": agg["productName"],
+                "barcode": agg["barcode"],
+                "qtySold": agg["qtySold"],
+                "returnedQty": agg["returnedQty"],
+                "netQty": net_qty,
+                "totalSell": total_sell,
+                "totalCost": total_cost,
+                "totalProfit": total_profit,
+                "avgSellPrice": avg_sell,
+                "avgBuyPrice": avg_buy,
+            }
+        )
+
+    item_summaries.sort(
+        key=lambda row: (-row["netQty"], -row["totalSell"], row["productName"].lower())
+    )
+
+    total_revenue = sum(r["totalSell"] for r in item_summaries)
+    total_cost = sum(r["totalCost"] for r in item_summaries)
+    total_profit = total_revenue - total_cost
+    total_net_qty = sum(r["netQty"] for r in item_summaries)
+    top_selling = [r for r in item_summaries if r["netQty"] > 0][:5]
+    payment_breakdown = sorted(payment_map.values(), key=lambda x: -x["total"])
+    daily_series = sorted(daily_map.values(), key=lambda x: x["date"])[-14:]
+
+    return {
+        "period": resolved_period,
+        "query": search.strip(),
+        "generatedAtMs": int(time.time() * 1000),
+        "summary": {
+            "totalRevenue": total_revenue,
+            "totalInvoiceAmount": total_invoice_amount,
+            "totalCost": total_cost,
+            "totalProfit": total_profit,
+            "totalDiscount": total_discount,
+            "totalTax": total_tax,
+            "totalNetQty": total_net_qty,
+            "salesCount": len(filtered_sales),
+            "totalExpenses": expense_total,
+            "totalPurchases": purchase_total,
+            "estimatedNet": total_invoice_amount - expense_total,
+            "totalCashBalance": total_cash,
+            "totalPiutang": total_piutang,
+            "totalHutang": total_hutang,
+            "netCashWealth": total_cash + total_piutang - total_hutang,
+        },
+        "paymentBreakdown": payment_breakdown,
+        "topSellingProducts": top_selling,
+        "itemSummaries": item_summaries,
+        "dailySeries": daily_series,
+        "sales": filtered_sales,
+        "cashboxes": cashboxes,
+        "recentCashflows": recent_cashflows,
+    }
+
+
+def export_sales_report_csv(
+    db_path: str,
+    period: str = "hari_ini",
+    search: str = "",
+    start_date: str = "",
+    end_date: str = "",
+) -> str:
+    report = get_sales_and_profit_report(
+        db_path=db_path,
+        period=period,
+        search=search,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    s = report["summary"]
+    writer.writerow(["LAPORAN PENJUALAN KASIRKU POS", f"Periode: {report['period']}"])
+    writer.writerow(["Total Penjualan", s["totalRevenue"], "Total Harga Beli", s["totalCost"], "Total Laba", s["totalProfit"]])
+    writer.writerow(["Jumlah Nota", s["salesCount"], "Item Terjual", s["totalNetQty"], "Pengeluaran", s["totalExpenses"]])
+    writer.writerow([])
+
+    writer.writerow(["RINCIAN PENJUALAN PER ITEM"])
+    writer.writerow(["No", "Nama Barang", "Barcode", "Qty Bersih", "Retur", "Harga Beli Rata2", "Harga Jual Rata2", "Total Modal", "Total Jual", "Total Laba"])
+    for idx, row in enumerate(report["itemSummaries"], start=1):
+        writer.writerow([
+            idx,
+            row["productName"],
+            row["barcode"],
+            row["netQty"],
+            row["returnedQty"],
+            row["avgBuyPrice"],
+            row["avgSellPrice"],
+            row["totalCost"],
+            row["totalSell"],
+            row["totalProfit"],
+        ])
+    writer.writerow([])
+
+    writer.writerow(["RIWAYAT PER NOTA (URUTAN ANTRIAN DESC)"])
+    writer.writerow(["No Antrian", "No Nota", "Tanggal", "Pelanggan", "Kasir", "Metode", "Total", "Status"])
+    for sale in report["sales"]:
+        ts_str = datetime.fromtimestamp(int(sale["timestamp"]) / 1000.0).strftime("%Y-%m-%d %H:%M:%S") if sale.get("timestamp") else "-"
+        writer.writerow([
+            sale.get("queueNumber", ""),
+            sale.get("invoiceNo", ""),
+            ts_str,
+            sale.get("customerName", ""),
+            sale.get("operatorName", ""),
+            sale.get("paymentMethod", ""),
+            sale.get("total", 0),
+            sale.get("status", ""),
+        ])
+    return buf.getvalue()
+

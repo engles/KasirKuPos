@@ -7,7 +7,7 @@ import tempfile
 from typing import Optional
 
 from dotenv import load_dotenv
-from flask import Flask, after_this_request, jsonify, render_template, request, send_file, session
+from flask import Flask, Response, after_this_request, jsonify, render_template, request, send_file, session
 
 import db as pos_db
 from security import is_bearer_authorized, resolve_confined_path
@@ -89,6 +89,15 @@ def create_app() -> Flask:
         
     @app.get("/web")
     def indexweb():
+        return render_template("kasirku_pos_web.html")
+
+    @app.get("/laporan")
+    @app.get("/panel")
+    def reports_panel():
+        return render_template("reports_panel.html")
+
+    @app.get("/kasir-web")
+    def kasir_web():
         return render_template("kasirku_pos_web.html")
 
     @app.post("/api/auth/login")
@@ -196,6 +205,47 @@ def create_app() -> Flask:
     @app.get("/api/dashboard/summary")
     def dashboard_summary():
         return jsonify({"ok": True, "summary": pos_db.get_dashboard_summary(db_path())})
+
+    @app.get("/api/reports/info")
+    def reports_info():
+        return jsonify({"ok": True, "info": pos_db.get_store_and_system_info(db_path())})
+
+    @app.get("/api/reports/summary")
+    def reports_summary():
+        period = request.args.get("period", "hari_ini")
+        search = request.args.get("q", "")
+        start_date = request.args.get("startDate", "")
+        end_date = request.args.get("endDate", "")
+        report = pos_db.get_sales_and_profit_report(
+            db_path(),
+            period=period,
+            search=search,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return jsonify({"ok": True, "report": report})
+
+    @app.get("/api/reports/export.csv")
+    def reports_export_csv():
+        period = request.args.get("period", "hari_ini")
+        search = request.args.get("q", "")
+        start_date = request.args.get("startDate", "")
+        end_date = request.args.get("endDate", "")
+        csv_text = pos_db.export_sales_report_csv(
+            db_path(),
+            period=period,
+            search=search,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        safe_period = "".join(ch for ch in (period or "hari_ini").lower() if ch.isalnum() or ch in "_-") or "laporan"
+        return Response(
+            csv_text,
+            mimetype="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="laporan_kasirku_{safe_period}.csv"',
+            },
+        )
 
     @app.get("/api/products")
     def get_products():

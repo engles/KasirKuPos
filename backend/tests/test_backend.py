@@ -156,6 +156,113 @@ class BackendSecurityAndDbTests(unittest.TestCase):
             if os.path.exists(src_snapshot):
                 os.remove(src_snapshot)
 
+    def test_store_info_and_sales_profit_report_and_csv(self):
+        p1 = pos_db.save_product(
+            self.db_path,
+            {
+                "barcode": "899111",
+                "sku": "SKU-A",
+                "name": "Teh Tarik Botol",
+                "categoryId": 1,
+                "buyPrice": 4000,
+                "sellPrice": 7000,
+                "stock": 6,
+                "minStock": 5,
+            },
+        )
+        p2 = pos_db.save_product(
+            self.db_path,
+            {
+                "barcode": "899222",
+                "sku": "SKU-B",
+                "name": "Roti Cokelat",
+                "categoryId": 1,
+                "buyPrice": 5000,
+                "sellPrice": 8000,
+                "stock": 20,
+                "minStock": 5,
+            },
+        )
+        pos_db.create_sale_transaction(
+            self.db_path,
+            {
+                "paymentMethod": "TUNAI",
+                "cashboxId": 1,
+                "customerName": "Andi",
+                "paidAmount": 15000,
+                "operatorName": "Owner",
+                "items": [{"productId": p1["id"], "qty": 1}, {"productId": p2["id"], "qty": 1}],
+            },
+        )
+        pos_db.create_sale_transaction(
+            self.db_path,
+            {
+                "paymentMethod": "QRIS",
+                "cashboxId": 3,
+                "customerName": "Siti",
+                "paidAmount": 21000,
+                "operatorName": "Kasir",
+                "items": [{"productId": p1["id"], "qty": 3}],
+            },
+        )
+
+        info = pos_db.get_store_and_system_info(self.db_path)
+        self.assertIn("store", info)
+        self.assertEqual(info["counts"]["activeProducts"], 2)
+        self.assertTrue(any(p["name"] == "Teh Tarik Botol" for p in info["lowStockProducts"]))
+        for op in info["operators"]:
+            self.assertNotIn("pin", op)
+
+        report = pos_db.get_sales_and_profit_report(self.db_path, period="hari_ini")
+        self.assertEqual(report["summary"]["salesCount"], 2)
+        self.assertEqual(report["summary"]["totalRevenue"], 36000)
+        self.assertEqual(report["summary"]["totalCost"], 21000)
+        self.assertEqual(report["summary"]["totalProfit"], 15000)
+        self.assertEqual(report["topSellingProducts"][0]["productName"], "Teh Tarik Botol")
+        self.assertEqual(report["sales"][0]["queueNumber"], "A-002")
+        self.assertEqual(report["sales"][1]["queueNumber"], "A-001")
+
+        csv_text = pos_db.export_sales_report_csv(self.db_path, period="hari_ini")
+        self.assertIn("Teh Tarik Botol", csv_text)
+        self.assertIn("A-002", csv_text)
+
+    def test_flask_web_panel_and_report_routes(self):
+        try:
+            from app import create_app  # noqa: E402
+        except ImportError:
+            self.skipTest("Flask not installed in current python interpreter")
+            return
+
+        with mock.patch.dict(
+            os.environ,
+            {"KASIRKU_DB_PATH": self.db_path, "KASIRKU_API_TOKEN": "test-panel-token"},
+        ):
+            flask_app = create_app()
+            client = flask_app.test_client()
+
+            html_resp = client.get("/laporan")
+            self.assertEqual(html_resp.status_code, 200)
+            self.assertIn(b"Web Panel Informasi Toko", html_resp.data)
+
+            panel_resp = client.get("/panel")
+            self.assertEqual(panel_resp.status_code, 200)
+
+            unauth = client.get("/api/reports/info")
+            self.assertEqual(unauth.status_code, 401)
+
+            headers = {"Authorization": "Bearer test-panel-token"}
+            info_resp = client.get("/api/reports/info", headers=headers)
+            self.assertEqual(info_resp.status_code, 200)
+            self.assertTrue(info_resp.get_json()["ok"])
+
+            rep_resp = client.get("/api/reports/summary?period=hari_ini", headers=headers)
+            self.assertEqual(rep_resp.status_code, 200)
+            self.assertTrue(rep_resp.get_json()["ok"])
+
+            csv_resp = client.get("/api/reports/export.csv?period=hari_ini", headers=headers)
+            self.assertEqual(csv_resp.status_code, 200)
+            self.assertIn("text/csv", csv_resp.content_type)
+
 
 if __name__ == "__main__":
     unittest.main()
