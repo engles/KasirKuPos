@@ -99,7 +99,7 @@ Kelola salinan penuh database SQLite (`kasirku_pos.db`) langsung ke akun **Pytho
 ---
 
 ### 8. Pengaturan Toko, Tema & Backup Lokal
-- **Pengaturan Toko & Lokasi Toko**: Nama toko, tagline, telepon, email, footer struk, serta alamat default (`Jl.Kasuari 8, Jember, 68117`) dengan fitur ambil koordinat GPS otomatis.
+- **Pengaturan Toko & Lokasi Toko**: Nama toko, tagline, telepon, email, footer struk, serta alamat dengan fitur ambil koordinat GPS otomatis.
 - **Logo Toko, Logo Struk & Tanda Tangan Digital**: Unggah gambar logo dari galeri dan buat tanda tangan digital langsung di kanvas layar untuk dicetak pada faktur/nota.
 - **Pengaturan Mode**: Tema **Ikuti Sistem**, **Terang (Light)**, atau **Gelap (Dark)** serta layout POS.
 - **Transfer Data (Backup & Restore Lokal)**:
