@@ -55,7 +55,12 @@
     const sales = (reportState.report && reportState.report.sales) || [];
     const sale = sales.find((s) => Number(s.id) === Number(saleId));
     if (!sale) return;
-    const storeName = (reportState.info && reportState.info.store && reportState.info.store.storeName) || 'KasirKu POS';
+    const store = (reportState.info && reportState.info.store) || {};
+    const storeName = store.storeName || 'KasirKu POS';
+    const storeTagline = store.tagline || '';
+    const storeAddress = [store.address, store.city].filter(Boolean).join(', ');
+    const storePhone = store.phone || '';
+    const receiptFooter = store.receiptFooter || '';
     const itemsHtml = (sale.items || []).map((it) => {
       const netQty = Math.max(0, Number(it.qty || 0) - Number(it.returnedQty || 0));
       const profit = (Number(it.unitPrice || 0) - Number(it.costPrice || 0)) * netQty;
@@ -73,7 +78,10 @@
     document.getElementById('invoiceModalBody').innerHTML = `
       <div class="text-center border-b border-dashed border-slate-300 pb-2">
         <div class="font-bold text-sm text-slate-900">${escHtml(storeName)}</div>
-        <div>${escHtml(sale.invoiceNo)} • Antrian: ${escHtml(sale.queueNumber || '-')}</div>
+        ${storeTagline ? `<div class="text-[11px] italic text-slate-600">${escHtml(storeTagline)}</div>` : ''}
+        ${storeAddress ? `<div class="text-[11px] text-slate-500">${escHtml(storeAddress)}</div>` : ''}
+        ${storePhone ? `<div class="text-[11px] text-slate-500">Telp: ${escHtml(storePhone)}</div>` : ''}
+        <div class="pt-1 font-semibold">${escHtml(sale.invoiceNo)}</div>
         <div class="text-slate-500">${escHtml(fmtDateTime(sale.timestamp))}</div>
         <div>Pelanggan: ${escHtml(sale.customerName)} • Kasir: ${escHtml(sale.operatorName)}</div>
       </div>
@@ -86,6 +94,7 @@
         <div class="flex justify-between"><span>Bayar (${escHtml(sale.paymentMethod)})</span><span>${fmtRp(sale.paidAmount)}</span></div>
         <div class="flex justify-between"><span>Kembali</span><span>${fmtRp(sale.changeAmount)}</span></div>
       </div>
+      ${receiptFooter ? `<div class="text-center border-t border-dashed border-slate-300 pt-2 text-[11px] text-slate-500">${escHtml(receiptFooter)}</div>` : ''}
     `;
     openModal('invoiceModal');
   }

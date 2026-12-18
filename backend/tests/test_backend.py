@@ -276,6 +276,29 @@ class BackendSecurityAndDbTests(unittest.TestCase):
 
         self.assertFalse(os.path.exists(os.path.join(templates_dir, "reports_panel.html")))
 
+    def test_receipt_preview_and_print_templates_have_tagline_city_and_no_queue(self):
+        templates_dir = os.path.join(BACKEND_DIR, "templates")
+
+        def read_tpl(name: str) -> str:
+            with open(os.path.join(templates_dir, name), "r", encoding="utf-8") as fp:
+                return fp.read()
+
+        panel_base = read_tpl("_panel_base.html")
+        self.assertIn('id="printStoreTagline"', panel_base)
+        self.assertIn("panelState.storeTagline", panel_base)
+        self.assertIn("[panelState.storeAddress, panelState.storeCity]", panel_base)
+        self.assertNotIn("<span>Antrean</span>", panel_base)
+
+        rep_invoices = read_tpl("reports_invoices.html")
+        self.assertIn("storeTagline", rep_invoices)
+        self.assertIn("[store.address, store.city]", rep_invoices)
+        self.assertNotIn("Antrian: ${escHtml(sale.queueNumber", rep_invoices)
+
+        pos_web = read_tpl("kasirku_pos_web.html")
+        self.assertIn('id="rec-store-tagline"', pos_web)
+        self.assertIn("[st.address, st.city].filter(Boolean).join(', ')", pos_web)
+        self.assertNotIn('id="rec-queue-no"', pos_web)
+
     def test_flask_web_panel_and_report_routes(self):
         try:
             from app import create_app  # noqa: E402

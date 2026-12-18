@@ -257,6 +257,7 @@
   <section id="receiptPrintSheet" aria-hidden="true">
     <div id="receiptPrintStoreHeader" style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
       <div id="printStoreName" style="font-weight:700;font-size:1.15em;">KasirKu POS</div>
+      <div id="printStoreTagline" style="font-size:0.9em;font-style:italic;"></div>
       <div id="printStoreAddress" style="font-size:0.9em;"></div>
       <div id="printStorePhone" style="font-size:0.9em;"></div>
     </div>
@@ -275,7 +276,9 @@
       taxPercent: 0,
       paperWidthMm: Number(localStorage.getItem('kasirku_paper_width_mm') || 58),
       storeName: 'KasirKu POS',
+      storeTagline: '',
       storeAddress: '',
+      storeCity: '',
       storePhone: '',
       receiptFooter: 'Terima kasih telah berbelanja!'
     };
@@ -428,8 +431,12 @@
           panelState.storeName = cfg.storeName;
           document.getElementById('headerStoreName').textContent = cfg.storeName;
         }
-        if (cfg.tagline) document.getElementById('headerTagline').textContent = cfg.tagline;
+        if (cfg.tagline !== undefined) {
+          panelState.storeTagline = cfg.tagline || '';
+          if (cfg.tagline) document.getElementById('headerTagline').textContent = cfg.tagline;
+        }
         if (cfg.address !== undefined) panelState.storeAddress = cfg.address || '';
+        if (cfg.city !== undefined) panelState.storeCity = cfg.city || '';
         if (cfg.phone !== undefined) panelState.storePhone = cfg.phone || '';
         if (cfg.receiptFooter !== undefined) panelState.receiptFooter = cfg.receiptFooter || '';
         return cfg;
@@ -454,7 +461,6 @@
       const metaHtml = `
         <div style="display:flex;justify-content:space-between;gap:6px;"><span>Tanggal</span><span style="text-align:right;">${escHtml(txDateTime)}</span></div>
         <div style="display:flex;justify-content:space-between;gap:6px;"><span>No. Inv</span><span>${escHtml(sale.invoiceNo)}</span></div>
-        <div style="display:flex;justify-content:space-between;gap:6px;"><span>Antrean</span><span>${escHtml(sale.queueNumber)}</span></div>
         <div style="display:flex;justify-content:space-between;gap:6px;"><span>Pelanggan</span><span>${escHtml(sale.customerName)}</span></div>
         <div style="display:flex;justify-content:space-between;gap:6px;"><span>Kasir</span><span>${escHtml(sale.operatorName || 'Kasir')}</span></div>
       `;
@@ -475,10 +481,17 @@
       applyReceiptPaperSize(panelState.paperWidthMm);
       const { storeTitle, metaHtml, itemsRows, totalsHtml } = buildReceiptMarkup(sale);
 
+      const fullAddress = [panelState.storeAddress, panelState.storeCity].filter(Boolean).join(', ');
+
       document.getElementById('printStoreName').textContent = storeTitle;
+      const taglineEl = document.getElementById('printStoreTagline');
+      if (taglineEl) {
+        taglineEl.textContent = panelState.storeTagline || '';
+        taglineEl.style.display = panelState.storeTagline ? 'block' : 'none';
+      }
       const addrEl = document.getElementById('printStoreAddress');
-      addrEl.textContent = panelState.storeAddress || '';
-      addrEl.style.display = panelState.storeAddress ? 'block' : 'none';
+      addrEl.textContent = fullAddress;
+      addrEl.style.display = fullAddress ? 'block' : 'none';
       const phoneEl = document.getElementById('printStorePhone');
       phoneEl.textContent = panelState.storePhone ? `Telp: ${panelState.storePhone}` : '';
       phoneEl.style.display = panelState.storePhone ? 'block' : 'none';
@@ -491,7 +504,9 @@
       document.getElementById('receiptModalBody').innerHTML = `
         <div class="text-center border-b border-dashed pb-2">
           <div class="font-bold text-sm">${escHtml(storeTitle)}</div>
-          ${panelState.storeAddress ? `<div class="text-[11px] text-slate-500">${escHtml(panelState.storeAddress)}</div>` : ''}
+          ${panelState.storeTagline ? `<div class="text-[11px] italic text-slate-600">${escHtml(panelState.storeTagline)}</div>` : ''}
+          ${fullAddress ? `<div class="text-[11px] text-slate-500">${escHtml(fullAddress)}</div>` : ''}
+          ${panelState.storePhone ? `<div class="text-[11px] text-slate-500">Telp: ${escHtml(panelState.storePhone)}</div>` : ''}
         </div>
         <div class="border-b border-dashed py-2 space-y-0.5">${metaHtml}</div>
         <div class="border-b border-dashed py-2">${itemsRows || '<div>-</div>'}</div>

@@ -42,6 +42,10 @@
     <label class="text-xs text-slate-500 block mb-1">Alamat</label>
     <input id="cfgAddress" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
   </div>
+  <div>
+    <label class="text-xs text-slate-500 block mb-1">Kota</label>
+    <input id="cfgCity" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+  </div>
   <div class="md:col-span-2 flex justify-end pt-2">
     <button type="submit" class="px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white font-medium text-sm">
       Simpan Pengaturan
@@ -63,7 +67,8 @@
       queuePrefix: document.getElementById('cfgQueuePrefix').value.trim() || 'A',
       paperWidthMm,
       receiptFooter: document.getElementById('cfgReceiptFooter').value.trim(),
-      address: document.getElementById('cfgAddress').value.trim()
+      address: document.getElementById('cfgAddress').value.trim(),
+      city: document.getElementById('cfgCity').value.trim()
     };
     try {
       await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
@@ -89,6 +94,7 @@
       applyReceiptPaperSize(pw);
       document.getElementById('cfgReceiptFooter').value = s.receiptFooter || '';
       document.getElementById('cfgAddress').value = s.address || '';
+      document.getElementById('cfgCity').value = s.city || '';
     } catch (err) {
       showToast(err.message + ' — Klik "Token / Koneksi"', true);
     }
