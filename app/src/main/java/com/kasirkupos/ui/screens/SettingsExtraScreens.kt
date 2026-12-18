@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -45,6 +46,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -232,6 +234,7 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
     var address by remember(settings) { mutableStateOf(settings.address) }
     var city by remember(settings) { mutableStateOf(settings.city) }
     var postal by remember(settings) { mutableStateOf(settings.postalCode) }
+    var email by remember(settings) { mutableStateOf(settings.email) }
     var lat by remember(settings) { mutableStateOf(settings.latitude) }
     var lng by remember(settings) { mutableStateOf(settings.longitude) }
 
@@ -254,12 +257,21 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionHeader("Lokasi Toko", "Alamat lengkap dan titik koordinat outlet")
+        SectionHeader("Lokasi Toko", "Alamat lengkap, email kontak, dan titik koordinat outlet")
         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Alamat Jalan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Kota / Kabupaten") }, modifier = Modifier.weight(1.5f))
             OutlinedTextField(value = postal, onValueChange = { postal = it }, label = { Text("Kode Pos") }, modifier = Modifier.weight(1f))
         }
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Email Toko") },
+            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            modifier = Modifier.fillMaxWidth().testTag("lokasi_email_input")
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = lat, onValueChange = { lat = it }, label = { Text("Latitude") }, modifier = Modifier.weight(1f))
             OutlinedTextField(value = lng, onValueChange = { lng = it }, label = { Text("Longitude") }, modifier = Modifier.weight(1f))
@@ -280,12 +292,19 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
             onClick = {
                 scope.launch {
                     viewModel.repo.updateStoreSettings {
-                        it.copy(address = address, city = city, postalCode = postal, latitude = lat, longitude = lng)
+                        it.copy(
+                            address = address,
+                            city = city,
+                            postalCode = postal,
+                            email = email.trim(),
+                            latitude = lat,
+                            longitude = lng
+                        )
                     }
-                    viewModel.emitMessage("Lokasi toko disimpan")
+                    viewModel.emitMessage("Lokasi & email toko disimpan")
                 }
             },
-            modifier = Modifier.fillMaxWidth().height(48.dp)
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lokasi_save_button")
         ) { Text("Simpan Lokasi Toko") }
     }
 }
