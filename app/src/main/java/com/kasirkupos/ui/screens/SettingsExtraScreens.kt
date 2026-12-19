@@ -9,8 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Paint
+import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -46,7 +48,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -61,6 +62,7 @@ import com.kasirkupos.ui.viewmodel.PosViewModel
 import com.kasirkupos.util.LocalSqliteBackupManager
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun PengaturanModeScreen(viewModel: PosViewModel) {
@@ -234,21 +236,145 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
     var address by remember(settings) { mutableStateOf(settings.address) }
     var city by remember(settings) { mutableStateOf(settings.city) }
     var postal by remember(settings) { mutableStateOf(settings.postalCode) }
-    var email by remember(settings) { mutableStateOf(settings.email) }
     var lat by remember(settings) { mutableStateOf(settings.latitude) }
     var lng by remember(settings) { mutableStateOf(settings.longitude) }
+    var isFetchingLocation by remember { mutableStateOf(false) }
+    var activeSignal by remember { mutableStateOf<CancellationSignal?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeSignal?.cancel()
+            activeSignal = null
+        }
+    }
+
+    fun applyLocation(loc: Location) {
+        lat = String.format(Locale.US, "%.6f", loc.latitude)
+        lng = String.format(Locale.US, "%.6f", loc.longitude)
+        viewModel.emitMessage("Koordinat lokasi diperoleh")
+    }
 
     fun readCoarseLocation() {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val loc = lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            ?: lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-        if (loc != null) {
-            lat = String.format("%.6f", loc.latitude)
-            lng = String.format("%.6f", loc.longitude)
-            viewModel.emitMessage("Koordinat lokasi diperoleh")
-        } else {
-            viewModel.emitMessage("Lokasi GPS belum tersedia, isi alamat secara manual")
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse && !hasFine) {
+            viewModel.emitMessage("Izin lokasi belum diberikan")
+            return
         }
+
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            viewModel.emitMessage("Layanan lokasi tidak tersedia di perangkat ini")
+            return
+        }
+
+        val locationEnabled = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled
+            } else {
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            }
+        } catch (_: Exception) {
+            true
+        }
+        if (!locationEnabled) {
+            viewModel.emitMessage("Layanan lokasi (GPS) nonaktif. Aktifkan lokasi di pengaturan perangkat atau isi manual")
+            return
+        }
+
+        val availableProviders = try {
+            lm.allProviders
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val lastKnownCandidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            if (hasFine) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+            add(LocationManager.PASSIVE_PROVIDER)
+        }.filter { it in availableProviders }
+
+        val bestLastKnown = lastKnownCandidates.mapNotNull { provider ->
+            try {
+                lm.getLastKnownLocation(provider)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: Exception) {
+                null
+            }
+        }.maxByOrNull { it.time }
+
+        if (bestLastKnown != null) {
+            applyLocation(bestLastKnown)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val activeProvider = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                add(LocationManager.NETWORK_PROVIDER)
+                if (hasFine) {
+                    add(LocationManager.GPS_PROVIDER)
+                }
+            }.firstOrNull { provider ->
+                provider in availableProviders && try {
+                    lm.isProviderEnabled(provider)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            if (activeProvider != null) {
+                activeSignal?.cancel()
+                val signal = CancellationSignal()
+                activeSignal = signal
+                isFetchingLocation = true
+                try {
+                    lm.getCurrentLocation(
+                        activeProvider,
+                        signal,
+                        ContextCompat.getMainExecutor(context)
+                    ) { loc ->
+                        if (activeSignal === signal) {
+                            activeSignal = null
+                            isFetchingLocation = false
+                            if (loc != null) {
+                                applyLocation(loc)
+                            } else {
+                                viewModel.emitMessage("Koordinat belum tersedia, isi secara manual")
+                            }
+                        }
+                    }
+                    return
+                } catch (_: SecurityException) {
+                    activeSignal = null
+                    isFetchingLocation = false
+                    viewModel.emitMessage("Izin lokasi tidak mencukupi untuk membaca koordinat")
+                    return
+                } catch (_: Exception) {
+                    activeSignal = null
+                    isFetchingLocation = false
+                }
+            }
+        }
+
+        viewModel.emitMessage("Lokasi belum tersedia, aktifkan GPS atau isi koordinat secara manual")
     }
 
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -257,21 +383,12 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionHeader("Lokasi Toko", "Alamat lengkap, email kontak, dan titik koordinat outlet")
+        SectionHeader("Lokasi Toko", "Alamat lengkap dan titik koordinat outlet")
         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Alamat Jalan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Kota / Kabupaten") }, modifier = Modifier.weight(1.5f))
             OutlinedTextField(value = postal, onValueChange = { postal = it }, label = { Text("Kode Pos") }, modifier = Modifier.weight(1f))
         }
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email Toko") },
-            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth().testTag("lokasi_email_input")
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = lat, onValueChange = { lat = it }, label = { Text("Latitude") }, modifier = Modifier.weight(1f))
             OutlinedTextField(value = lng, onValueChange = { lng = it }, label = { Text("Longitude") }, modifier = Modifier.weight(1f))
@@ -282,11 +399,18 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
                 if (granted) readCoarseLocation()
                 else locLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
             },
-            modifier = Modifier.fillMaxWidth().height(48.dp)
+            enabled = !isFetchingLocation,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lokasi_fetch_button")
         ) {
-            Icon(Icons.Default.MyLocation, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Ambil Koordinat Lokasi Otomatis")
+            if (isFetchingLocation) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Mengambil Koordinat Lokasi...")
+            } else {
+                Icon(Icons.Default.MyLocation, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Ambil Koordinat Lokasi Otomatis")
+            }
         }
         Button(
             onClick = {
@@ -296,12 +420,11 @@ fun LokasiTokoScreen(viewModel: PosViewModel) {
                             address = address,
                             city = city,
                             postalCode = postal,
-                            email = email.trim(),
                             latitude = lat,
                             longitude = lng
                         )
                     }
-                    viewModel.emitMessage("Lokasi & email toko disimpan")
+                    viewModel.emitMessage("Lokasi toko disimpan")
                 }
             },
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("lokasi_save_button")
