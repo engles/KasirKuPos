@@ -22,8 +22,30 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+
+      - name: Checkout existing tag if running manually
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          TAG=$(echo "$INPUT_TAG" | xargs)
+          if [ -z "$TAG" ]; then
+            echo "Tag name tidak boleh kosong."
+            exit 1
+          fi
+          case "$TAG" in
+            *\**|*\?*|*\[*|*\]*|*\ *)
+              echo "Tag name tidak valid: '$TAG' (hindari wildcard/spasi)."
+              exit 1
+              ;;
+          esac
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag '$TAG' ditemukan di origin, melakukan checkout tag..."
+            git fetch --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            git checkout "refs/tags/${TAG}"
+          else
+            echo "Tag '$TAG' belum ada di origin, build dilanjutkan dari branch '${GITHUB_REF_NAME}' (${GITHUB_SHA})."
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -64,8 +86,16 @@ jobs:
 
       - name: Prepare Release Assets
         id: assets
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG=$(echo "$INPUT_TAG" | xargs)
+          else
+            TAG="$REF_NAME"
+          fi
           mkdir -p release-assets
           APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
           AAB_SRC=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
@@ -85,6 +115,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.assets.outputs.tag }}
         run: |
+          TARGET_SHA=$(git rev-parse HEAD)
           SUCCESS=0
           for i in 1 2 3 4 5; do
             if gh release view "$TAG" >/dev/null 2>&1; then
@@ -93,9 +124,16 @@ jobs:
                 break
               fi
             else
-              if gh release create "$TAG" release-assets/* --title "Release $TAG" --generate-notes; then
-                SUCCESS=1
-                break
+              if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+                if gh release create "$TAG" release-assets/* --title "Release $TAG" --generate-notes; then
+                  SUCCESS=1
+                  break
+                fi
+              else
+                if gh release create "$TAG" release-assets/* --target "$TARGET_SHA" --title "Release $TAG" --generate-notes; then
+                  SUCCESS=1
+                  break
+                fi
               fi
             fi
             sleep 3
