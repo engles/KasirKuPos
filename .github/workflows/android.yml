@@ -10,7 +10,7 @@ on:
       build_release:
         description: "Build signed Release APK & AAB (requires GitHub Secrets)"
         required: false
-        default: false
+        default: true
         type: boolean
 
 jobs:
