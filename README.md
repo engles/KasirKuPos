@@ -163,7 +163,9 @@ Hasil build APK Debug tersedia di:
 `app/build/outputs/apk/debug/`
 
 ### 2. Backend Flask PythonAnywhere (Opsional — untuk Mode Web App API)
-Lihat panduan lengkap di [`backend/README.md`](backend/README.md). Secara ringkas:
+Lihat panduan lengkap di [`backend/README.md`](backend/README.md). 
+atau [`backend/README_PYTHONANYWHERE.md`](backend/README_PYTHONANYWHERE.md). 
+Secara ringkas:
 ```bash
 cd backend
 python3 -m venv .venv
