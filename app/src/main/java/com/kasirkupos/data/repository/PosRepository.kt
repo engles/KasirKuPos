@@ -474,7 +474,9 @@ class PosRepository(private val db: AppDatabase) {
         var totalRefundValue = 0L
         validLines.forEach { (item, validQty) ->
             totalRefundValue += validQty * item.unitPrice
-            dao.updateSaleItem(item.copy(returnedQty = item.returnedQty + validQty))
+            if (returnType == SaleReturnType.REFUND_UANG) {
+                dao.updateSaleItem(item.copy(returnedQty = item.returnedQty + validQty))
+            }
             val prod = dao.getProductById(item.productId)
             if (prod != null) {
                 if (returnType == SaleReturnType.RETUR_BARANG) {
@@ -507,9 +509,11 @@ class PosRepository(private val db: AppDatabase) {
             }
         }
 
-        val updatedItems = dao.getSaleItemsBySaleId(sale.id)
-        val allReturned = updatedItems.all { it.returnedQty >= it.qty }
-        dao.updateSale(sale.copy(status = if (allReturned) "RETUR_PENUH" else "RETUR_SEBAGIAN"))
+        if (returnType == SaleReturnType.REFUND_UANG) {
+            val updatedItems = dao.getSaleItemsBySaleId(sale.id)
+            val allReturned = updatedItems.all { it.returnedQty >= it.qty }
+            dao.updateSale(sale.copy(status = if (allReturned) "RETUR_PENUH" else "RETUR_SEBAGIAN"))
+        }
 
         val retNo = "RTR-J-${SimpleDateFormat("yyMMddHHmmss", Locale.US).format(Date())}"
         val cleanReason = reason.trim()

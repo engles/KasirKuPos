@@ -528,4 +528,36 @@ class ExampleUnitTest {
     )
     assertTrue(missing != null && missing.contains("tidak ditemukan"))
   }
+
+  @Test
+  fun salesReportAggregator_ignoresLegacyReturBarangOnlyReturns() {
+    val now = System.currentTimeMillis()
+    val sale = SaleEntity(
+      id = 1L, invoiceNo = "INV-EX", queueNumber = "A-001", customerId = null,
+      customerName = "Umum", subtotal = 50000L, discountAmount = 0L, taxAmount = 0L,
+      total = 50000L, paidAmount = 50000L, changeAmount = 0L, paymentMethod = "TUNAI",
+      cashboxId = 1L, operatorName = "Kasir", status = "RETUR_SEBAGIAN", timestamp = now
+    )
+    val item = SaleItemEntity(
+      id = 1L, saleId = 1L, productId = 10L, productName = "Sabun",
+      barcode = "111", qty = 5, returnedQty = 2, unitPrice = 10000L, costPrice = 7000L, subtotal = 50000L
+    )
+    val exchangeReturn = com.kasirkupos.data.local.ReturnRecordEntity(
+      id = 1L, returnNo = "RTR-J-1", type = "SALE_RETURN", refInvoiceNo = "INV-EX",
+      refId = 1L, partnerName = "Umum", totalRefund = 0L, cashboxId = 0L,
+      reason = "[Retur Barang] Tukar unit", operatorName = "Kasir", timestamp = now
+    )
+    val snapshot = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = listOf(sale),
+      saleItems = listOf(item),
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.HARI_INI,
+      query = "",
+      referenceTimeMs = now,
+      returns = listOf(exchangeReturn)
+    )
+    assertEquals(5, snapshot.totalNetQty)
+    assertEquals(50000L, snapshot.totalRevenue)
+    assertEquals(15000L, snapshot.totalProfit)
+    assertEquals(0, snapshot.itemSummaries.first().returnedQty)
+  }
 }

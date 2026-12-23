@@ -101,7 +101,8 @@ class ExampleRobolectricTest {
       assertEquals(500_000L, dao.getCashboxById(cashboxId)!!.balance)
       assertTrue(dao.getAllCashFlows().isEmpty())
 
-      // 2. Retur Barang with qty 2 (<= stock 3) must deduct stock to 1 and keep cashbox at 500_000
+      // 2. Retur Barang with qty 2 (<= stock 3) must deduct stock to 1, keep cashbox at 500_000,
+      // and leave sale_items.returnedQty, sale.status, and sales report totals untouched
       repo.processSaleReturn(
         sale = sale,
         returnItems = mapOf(saleItem to 2),
@@ -113,12 +114,25 @@ class ExampleRobolectricTest {
       assertEquals(1, dao.getProductById(prodId)!!.stock)
       assertEquals(500_000L, dao.getCashboxById(cashboxId)!!.balance)
       assertTrue(dao.getAllCashFlows().isEmpty())
-      assertEquals("RETUR_SEBAGIAN", dao.getSaleById(saleId)!!.status)
+      assertEquals("SELESAI", dao.getSaleById(saleId)!!.status)
+      assertEquals(0, dao.getSaleItemsBySaleId(saleId).first().returnedQty)
       val retRecord1 = dao.getAllReturns().first()
       assertEquals(0L, retRecord1.totalRefund)
       assertTrue(retRecord1.reason.contains("[Retur Barang]"))
 
-      // 3. Refund Uang for 1 remaining unit must add stock back to 2 and deduct cashbox by 16_000
+      val reportAfterExchange = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+        sales = dao.getAllSales(),
+        saleItems = dao.getAllSaleItems(),
+        period = com.kasirkupos.ui.screens.SalesReportPeriod.SEMUA,
+        query = "",
+        returns = dao.getAllReturns()
+      )
+      assertEquals(5, reportAfterExchange.totalNetQty)
+      assertEquals(80_000L, reportAfterExchange.totalRevenue)
+      assertEquals(20_000L, reportAfterExchange.totalProfit)
+
+      // 3. Refund Uang for 1 remaining unit must add stock back to 2, deduct cashbox by 16_000,
+      // and reduce sales report totals by 1 unit
       val updatedSale = dao.getSaleById(saleId)!!
       val updatedItem = dao.getSaleItemsBySaleId(saleId).first()
       repo.processSaleReturn(
@@ -133,6 +147,19 @@ class ExampleRobolectricTest {
       assertEquals(484_000L, dao.getCashboxById(cashboxId)!!.balance)
       assertEquals(1, dao.getAllCashFlows().size)
       assertEquals(16_000L, dao.getAllCashFlows().first().amount)
+      assertEquals("RETUR_SEBAGIAN", dao.getSaleById(saleId)!!.status)
+      assertEquals(1, dao.getSaleItemsBySaleId(saleId).first().returnedQty)
+
+      val reportAfterRefund = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+        sales = dao.getAllSales(),
+        saleItems = dao.getAllSaleItems(),
+        period = com.kasirkupos.ui.screens.SalesReportPeriod.SEMUA,
+        query = "",
+        returns = dao.getAllReturns()
+      )
+      assertEquals(4, reportAfterRefund.totalNetQty)
+      assertEquals(64_000L, reportAfterRefund.totalRevenue)
+      assertEquals(16_000L, reportAfterRefund.totalProfit)
     } finally {
       db.close()
     }

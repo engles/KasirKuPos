@@ -43,6 +43,7 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
+    val returns by viewModel.returns.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val debtsReceivables by viewModel.debtsReceivables.collectAsStateWithLifecycle()
     val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
@@ -56,7 +57,9 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
             sales.filter { formatDayKey(it.timestamp) == todayKey }
         )
     }
-    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
+    val itemsBySale = remember(allSaleItems, returns) {
+        SalesReportAggregator.effectiveSaleItemsForReport(allSaleItems, returns).groupBy { it.saleId }
+    }
     val todayExpenses = remember(cashFlows, todayKey) {
         cashFlows.filter {
             formatDayKey(it.timestamp) == todayKey &&

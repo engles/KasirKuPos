@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kasirkupos.data.local.ReturnRecordEntity
 import com.kasirkupos.data.local.SaleEntity
 import com.kasirkupos.data.local.SaleItemEntity
 import com.kasirkupos.ui.components.EmptyStateView
@@ -89,13 +90,41 @@ object SalesReportAggregator {
     fun sortByQueueNumberDesc(sales: List<SaleEntity>): List<SaleEntity> =
         sales.sortedWith(queueNumberDescComparator)
 
+    fun isItemExchangeReturn(record: ReturnRecordEntity): Boolean =
+        record.type == "SALE_RETURN" &&
+            (record.reason.startsWith("[Retur Barang]") || record.totalRefund == 0L)
+
+    fun itemExchangeOnlySaleIds(returns: List<ReturnRecordEntity>): Set<Long> {
+        val saleReturns = returns.filter { it.type == "SALE_RETURN" }
+        val exchangeIds = saleReturns.filter { isItemExchangeReturn(it) }.map { it.refId }.toSet()
+        val refundIds = saleReturns.filter { !isItemExchangeReturn(it) }.map { it.refId }.toSet()
+        return exchangeIds - refundIds
+    }
+
+    fun effectiveSaleItemsForReport(
+        saleItems: List<SaleItemEntity>,
+        returns: List<ReturnRecordEntity>
+    ): List<SaleItemEntity> {
+        val exchangeOnlyIds = itemExchangeOnlySaleIds(returns)
+        if (exchangeOnlyIds.isEmpty()) return saleItems
+        return saleItems.map { item ->
+            if (item.saleId in exchangeOnlyIds && item.returnedQty > 0) {
+                item.copy(returnedQty = 0)
+            } else {
+                item
+            }
+        }
+    }
+
     fun build(
         sales: List<SaleEntity>,
         saleItems: List<SaleItemEntity>,
         period: SalesReportPeriod,
         query: String,
-        referenceTimeMs: Long = System.currentTimeMillis()
+        referenceTimeMs: Long = System.currentTimeMillis(),
+        returns: List<ReturnRecordEntity> = emptyList()
     ): SalesReportSnapshot {
+        val effectiveItems = effectiveSaleItemsForReport(saleItems, returns)
         val dayKey = formatDayKey(referenceTimeMs)
         val monthKey = formatMonthKey(referenceTimeMs)
         val yearKey = formatYearKey(referenceTimeMs)
@@ -108,7 +137,7 @@ object SalesReportAggregator {
                 SalesReportPeriod.SEMUA -> true
             }
         }
-        val itemsBySaleAll = saleItems.groupBy { it.saleId }
+        val itemsBySaleAll = effectiveItems.groupBy { it.saleId }
         val q = query.trim().lowercase()
 
         val filteredUnsorted = if (q.isEmpty()) {
@@ -128,7 +157,7 @@ object SalesReportAggregator {
         val filteredSales = sortByQueueNumberDesc(filteredUnsorted)
 
         val filteredSaleIds = filteredSales.map { it.id }.toHashSet()
-        val matchingItems = saleItems.filter { item ->
+        val matchingItems = effectiveItems.filter { item ->
             if (item.saleId !in filteredSaleIds) return@filter false
             if (q.isEmpty()) return@filter true
             val sale = filteredSales.firstOrNull { it.id == item.saleId }
@@ -207,6 +236,7 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
     val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
+    val returns by viewModel.returns.collectAsStateWithLifecycle()
     val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
 
@@ -217,12 +247,13 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Per Item Barang, 1 = Per Transaksi
 
-    val snapshot = remember(sales, allSaleItems, selectedPeriod, searchQuery) {
+    val snapshot = remember(sales, allSaleItems, returns, selectedPeriod, searchQuery) {
         SalesReportAggregator.build(
             sales = sales,
             saleItems = allSaleItems,
             period = selectedPeriod,
-            query = searchQuery
+            query = searchQuery,
+            returns = returns
         )
     }
 

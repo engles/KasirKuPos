@@ -219,9 +219,9 @@ fun ReturPenjualanScreen(viewModel: PosViewModel) {
                     ) {
                         Text(
                             text = if (returnType == SaleReturnType.RETUR_BARANG) {
-                                "Tukar barang dari stok tersedia. Sistem memvalidasi stok dan otomatis mengurangi stok produk tanpa memotong saldo kas."
+                                "Tukar barang dari stok tersedia. Sistem memvalidasi stok dan otomatis mengurangi stok produk tanpa memotong saldo kas serta tidak mengurangi laporan penjualan."
                             } else {
-                                "Pengembalian dana tunai/transfer ke pelanggan. Stok barang dikembalikan ke inventori dan saldo kas dipotong sesuai nilai retur."
+                                "Pengembalian dana tunai/transfer ke pelanggan. Stok barang dikembalikan ke inventori, saldo kas dipotong, dan laporan penjualan berkurang sesuai nilai refund."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
