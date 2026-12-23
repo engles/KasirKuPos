@@ -8,6 +8,7 @@ import com.kasirkupos.data.local.*
 import com.kasirkupos.data.repository.CartLineRequest
 import com.kasirkupos.data.repository.PosRepository
 import com.kasirkupos.data.repository.PurchaseLineRequest
+import com.kasirkupos.data.repository.SaleReturnType
 import com.kasirkupos.util.AuthPreferences
 import com.kasirkupos.util.BluetoothPrinterDevice
 import com.kasirkupos.util.BluetoothPrinterManager
@@ -639,11 +640,28 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun processSaleReturn(sale: SaleEntity, returnMap: Map<SaleItemEntity, Int>, cashboxId: Long, reason: String) {
+    fun processSaleReturn(
+        sale: SaleEntity,
+        returnMap: Map<SaleItemEntity, Int>,
+        cashboxId: Long,
+        reason: String,
+        returnType: SaleReturnType = SaleReturnType.REFUND_UANG
+    ) {
         viewModelScope.launch {
             val opName = currentOperator.value?.name ?: "Kasir"
-            repo.processSaleReturn(sale, returnMap, cashboxId, reason, opName)
-            emitMessage("Retur penjualan ${sale.invoiceNo} diproses")
+            val result = runCatching {
+                repo.processSaleReturn(sale, returnMap, cashboxId, reason, opName, returnType)
+            }
+            result.onSuccess {
+                val msg = if (returnType == SaleReturnType.RETUR_BARANG) {
+                    "Retur barang ${sale.invoiceNo} diproses (stok berkurang, saldo kas tetap)"
+                } else {
+                    "Refund uang retur ${sale.invoiceNo} diproses"
+                }
+                emitMessage(msg)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Gagal memproses retur penjualan")
+            }
         }
     }
 

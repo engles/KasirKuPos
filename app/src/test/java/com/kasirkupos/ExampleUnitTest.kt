@@ -478,4 +478,54 @@ class ExampleUnitTest {
     assertTrue(ownerSales.any { it.label == "Total Harga Beli" })
     assertTrue(ownerSales.any { it.label == "Total Laba" })
   }
+
+  @Test
+  fun validateSaleReturnStock_validatesAvailabilityAndDuplicateProductLines() {
+    val product = com.kasirkupos.data.local.ProductEntity(
+      id = 10L,
+      barcode = "111",
+      sku = "SKU-10",
+      name = "Beras 5Kg",
+      categoryId = 1L,
+      buyPrice = 60000L,
+      sellPrice = 72000L,
+      stock = 3
+    )
+    val productsById = mapOf(10L to product)
+    val item1 = SaleItemEntity(
+      id = 1L, saleId = 1L, productId = 10L, productName = "Beras 5Kg",
+      barcode = "111", qty = 5, returnedQty = 0, unitPrice = 72000L, costPrice = 60000L, subtotal = 360000L
+    )
+    val item2 = SaleItemEntity(
+      id = 2L, saleId = 1L, productId = 10L, productName = "Beras 5Kg",
+      barcode = "111", qty = 2, returnedQty = 0, unitPrice = 72000L, costPrice = 60000L, subtotal = 144000L
+    )
+
+    // Sufficient stock -> null error
+    assertEquals(
+      null,
+      com.kasirkupos.data.repository.PosRepository.validateSaleReturnStock(listOf(item1 to 3), productsById)
+    )
+
+    // Single line exceeds stock -> descriptive error
+    val overSingle = com.kasirkupos.data.repository.PosRepository.validateSaleReturnStock(
+      listOf(item1 to 4),
+      productsById
+    )
+    assertTrue(overSingle != null && overSingle.contains("tidak mencukupi"))
+
+    // Two lines of same product sum to 4 > stock 3 -> descriptive error
+    val overAggregated = com.kasirkupos.data.repository.PosRepository.validateSaleReturnStock(
+      listOf(item1 to 2, item2 to 2),
+      productsById
+    )
+    assertTrue(overAggregated != null && overAggregated.contains("tidak mencukupi"))
+
+    // Missing product -> descriptive error
+    val missing = com.kasirkupos.data.repository.PosRepository.validateSaleReturnStock(
+      listOf(item1 to 1),
+      emptyMap()
+    )
+    assertTrue(missing != null && missing.contains("tidak ditemukan"))
+  }
 }

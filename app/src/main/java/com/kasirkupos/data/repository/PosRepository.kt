@@ -32,6 +32,11 @@ data class LanSalesImportResult(
     val revision: Long = 0L
 )
 
+enum class SaleReturnType {
+    RETUR_BARANG,
+    REFUND_UANG
+}
+
 class PosRepository(private val db: AppDatabase) {
     private val dao = db.posDao()
     private val seedMutex = Mutex()
@@ -443,16 +448,49 @@ class PosRepository(private val db: AppDatabase) {
         returnItems: Map<SaleItemEntity, Int>,
         cashboxId: Long,
         reason: String,
-        operatorName: String
+        operatorName: String,
+        returnType: SaleReturnType = SaleReturnType.REFUND_UANG
     ) = db.withTransaction {
-        var totalRefund = 0L
-        returnItems.forEach { (item, qtyToReturn) ->
+        val validLines = returnItems.mapNotNull { (item, qtyToReturn) ->
             val validQty = qtyToReturn.coerceIn(0, item.qty - item.returnedQty)
-            if (validQty > 0) {
-                totalRefund += validQty * item.unitPrice
-                dao.updateSaleItem(item.copy(returnedQty = item.returnedQty + validQty))
-                val prod = dao.getProductById(item.productId)
-                if (prod != null) {
+            if (validQty > 0) item to validQty else null
+        }
+        if (validLines.isEmpty()) {
+            throw IllegalArgumentException("Pilih minimal 1 item untuk diretur")
+        }
+
+        if (returnType == SaleReturnType.RETUR_BARANG) {
+            val productsById = validLines
+                .map { it.first.productId }
+                .distinct()
+                .mapNotNull { pid -> dao.getProductById(pid)?.let { pid to it } }
+                .toMap()
+            val stockError = validateSaleReturnStock(validLines, productsById)
+            if (stockError != null) {
+                throw IllegalStateException(stockError)
+            }
+        }
+
+        var totalRefundValue = 0L
+        validLines.forEach { (item, validQty) ->
+            totalRefundValue += validQty * item.unitPrice
+            dao.updateSaleItem(item.copy(returnedQty = item.returnedQty + validQty))
+            val prod = dao.getProductById(item.productId)
+            if (prod != null) {
+                if (returnType == SaleReturnType.RETUR_BARANG) {
+                    val newStock = prod.stock - validQty
+                    dao.updateProduct(prod.copy(stock = newStock))
+                    dao.insertStockMovement(
+                        StockMovementEntity(
+                            productId = prod.id,
+                            productName = prod.name,
+                            type = "SALE_RETURN",
+                            qtyChange = -validQty,
+                            stockAfter = newStock,
+                            note = "Retur Barang (Tukar Unit) ${sale.invoiceNo}"
+                        )
+                    )
+                } else {
                     val newStock = prod.stock + validQty
                     dao.updateProduct(prod.copy(stock = newStock))
                     dao.insertStockMovement(
@@ -462,19 +500,21 @@ class PosRepository(private val db: AppDatabase) {
                             type = "SALE_RETURN",
                             qtyChange = validQty,
                             stockAfter = newStock,
-                            note = "Retur Penjualan ${sale.invoiceNo}"
+                            note = "Refund Uang Retur ${sale.invoiceNo}"
                         )
                     )
                 }
             }
         }
 
-        if (totalRefund > 0L) {
-            val updatedItems = dao.getSaleItemsBySaleId(sale.id)
-            val allReturned = updatedItems.all { it.returnedQty >= it.qty }
-            dao.updateSale(sale.copy(status = if (allReturned) "RETUR_PENUH" else "RETUR_SEBAGIAN"))
+        val updatedItems = dao.getSaleItemsBySaleId(sale.id)
+        val allReturned = updatedItems.all { it.returnedQty >= it.qty }
+        dao.updateSale(sale.copy(status = if (allReturned) "RETUR_PENUH" else "RETUR_SEBAGIAN"))
 
-            val retNo = "RTR-J-${SimpleDateFormat("yyMMddHHmmss", Locale.US).format(Date())}"
+        val retNo = "RTR-J-${SimpleDateFormat("yyMMddHHmmss", Locale.US).format(Date())}"
+        val cleanReason = reason.trim()
+
+        if (returnType == SaleReturnType.RETUR_BARANG) {
             dao.insertReturn(
                 ReturnRecordEntity(
                     returnNo = retNo,
@@ -482,24 +522,38 @@ class PosRepository(private val db: AppDatabase) {
                     refInvoiceNo = sale.invoiceNo,
                     refId = sale.id,
                     partnerName = sale.customerName,
-                    totalRefund = totalRefund,
+                    totalRefund = 0L,
+                    cashboxId = 0L,
+                    reason = if (cleanReason.isBlank()) "[Retur Barang] Tukar barang dari stok" else "[Retur Barang] $cleanReason",
+                    operatorName = operatorName
+                )
+            )
+        } else {
+            dao.insertReturn(
+                ReturnRecordEntity(
+                    returnNo = retNo,
+                    type = "SALE_RETURN",
+                    refInvoiceNo = sale.invoiceNo,
+                    refId = sale.id,
+                    partnerName = sale.customerName,
+                    totalRefund = totalRefundValue,
                     cashboxId = cashboxId,
-                    reason = reason.ifBlank { "Retur barang" },
+                    reason = if (cleanReason.isBlank()) "[Refund Uang] Pengembalian dana" else "[Refund Uang] $cleanReason",
                     operatorName = operatorName
                 )
             )
 
             val box = dao.getCashboxById(cashboxId)
             if (box != null) {
-                dao.updateCashbox(box.copy(balance = (box.balance - totalRefund).coerceAtLeast(0L)))
+                dao.updateCashbox(box.copy(balance = (box.balance - totalRefundValue).coerceAtLeast(0L)))
                 dao.insertCashFlow(
                     CashFlowEntity(
                         cashboxId = box.id,
                         cashboxName = box.name,
                         type = "OUT",
                         category = "RETUR_PENJUALAN",
-                        amount = totalRefund,
-                        description = "Retur penjualan ${sale.invoiceNo}: $reason",
+                        amount = totalRefundValue,
+                        description = "Retur penjualan (Refund Uang) ${sale.invoiceNo}: ${cleanReason.ifBlank { "Refund pelanggan" }}",
                         referenceNo = retNo,
                         operatorName = operatorName
                     )
@@ -1446,6 +1500,30 @@ class PosRepository(private val db: AppDatabase) {
                 label = formatQueueLabelStatic(queuePrefix, nextNum)
             }
             return label to nextNum
+        }
+
+        fun validateSaleReturnStock(
+            lines: List<Pair<SaleItemEntity, Int>>,
+            productsById: Map<Long, ProductEntity>
+        ): String? {
+            if (lines.isEmpty()) return "Pilih minimal 1 item untuk diretur"
+            val neededByProduct = linkedMapOf<Long, Pair<String, Int>>()
+            lines.forEach { (item, qty) ->
+                if (qty > 0) {
+                    val prev = neededByProduct[item.productId]
+                    val nextQty = (prev?.second ?: 0) + qty
+                    neededByProduct[item.productId] = (prev?.first ?: item.productName) to nextQty
+                }
+            }
+            neededByProduct.forEach { (productId, nameAndQty) ->
+                val (fallbackName, neededQty) = nameAndQty
+                val prod = productsById[productId]
+                    ?: return "Produk '$fallbackName' tidak ditemukan di inventori"
+                if (prod.stock < neededQty) {
+                    return "Stok '${prod.name}' tidak mencukupi (tersedia: ${prod.stock}, retur: $neededQty)"
+                }
+            }
+            return null
         }
     }
 }
