@@ -366,7 +366,7 @@ object ReportPdfHelper {
         }
     }
 
-    private fun sharePdfFile(
+    internal fun sharePdfFile(
         context: Context,
         pdfFile: File,
         subject: String,
@@ -382,7 +382,7 @@ object ReportPdfHelper {
         context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
-    private fun launchA4PdfPrintJob(
+    internal fun launchA4PdfPrintJob(
         context: Context,
         pdfFile: File,
         jobName: String
