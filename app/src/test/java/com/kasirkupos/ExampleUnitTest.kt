@@ -560,4 +560,86 @@ class ExampleUnitTest {
     assertEquals(15000L, snapshot.totalProfit)
     assertEquals(0, snapshot.itemSummaries.first().returnedQty)
   }
+
+  @Test
+  fun cashFlowReportMenu_buildsReconciledLedgerSearchAndCategorySummary() {
+    assertEquals(com.kasirkupos.ui.navigation.MenuGroup.LAPORAN_UMUM, AppScreen.LAPORAN_ARUS_KAS.group)
+    assertTrue(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.LAPORAN_ARUS_KAS.menuKey))
+
+    val settings = com.kasirkupos.data.local.StoreSettingsEntity()
+    assertTrue(settings.kasirMenuKeys.split(",").contains(AppScreen.LAPORAN_ARUS_KAS.menuKey))
+
+    val now = System.currentTimeMillis()
+    val cashbox = com.kasirkupos.data.local.CashboxEntity(
+      id = 1L,
+      name = "Kas Utama",
+      type = "TUNAI",
+      balance = 165000L
+    )
+    val flows = listOf(
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 1L,
+        cashboxId = 1L,
+        cashboxName = "Kas Utama",
+        type = "IN",
+        category = "PENJUALAN",
+        amount = 100000L,
+        description = "Penjualan INV-001",
+        referenceNo = "INV-001",
+        operatorName = "Kasir A",
+        timestamp = now - 2000L
+      ),
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 2L,
+        cashboxId = 1L,
+        cashboxName = "Kas Utama",
+        type = "OUT",
+        category = "PENGELUARAN_UMUM",
+        amount = 35000L,
+        description = "Beli plastik & kantong",
+        referenceNo = "EXP-001",
+        operatorName = "Owner",
+        timestamp = now - 1000L
+      )
+    )
+
+    val fullSnapshot = com.kasirkupos.util.CashFlowPdfHelper.buildLedgerSnapshot(
+      allCashFlows = flows,
+      cashboxes = listOf(cashbox),
+      period = com.kasirkupos.util.CashFlowPeriod.SEMUA,
+      filterType = "ALL",
+      filterBoxId = null,
+      referenceTimeMs = now
+    )
+    assertTrue(fullSnapshot.isFullReconciled)
+    assertEquals(100000L, fullSnapshot.openingBalance)
+    assertEquals(100000L, fullSnapshot.totalDebit)
+    assertEquals(35000L, fullSnapshot.totalCredit)
+    assertEquals(65000L, fullSnapshot.netChange)
+    assertEquals(165000L, fullSnapshot.closingBalance)
+    assertEquals(200000L, fullSnapshot.rows[0].runningBalance)
+    assertEquals(165000L, fullSnapshot.rows[1].runningBalance)
+
+    val filtered = com.kasirkupos.util.CashFlowPdfHelper.buildLedgerSnapshot(
+      allCashFlows = flows,
+      cashboxes = listOf(cashbox),
+      period = com.kasirkupos.util.CashFlowPeriod.SEMUA,
+      filterType = "ALL",
+      filterBoxId = null,
+      referenceTimeMs = now,
+      searchQuery = "plastik"
+    )
+    assertFalse(filtered.isFullReconciled)
+    assertEquals(1, filtered.rows.size)
+    assertEquals("plastik", filtered.searchQuery)
+    assertEquals(35000L, filtered.totalCredit)
+    assertEquals(-35000L, filtered.netChange)
+
+    val categories = com.kasirkupos.ui.screens.CashFlowReportAggregator.summarizeByCategory(fullSnapshot.rows)
+    assertEquals(2, categories.size)
+    assertEquals("PENJUALAN", categories[0].categoryKey)
+    assertEquals(100000L, categories[0].netAmount)
+    assertEquals("PENGELUARAN_UMUM", categories[1].categoryKey)
+    assertEquals(-35000L, categories[1].netAmount)
+  }
 }

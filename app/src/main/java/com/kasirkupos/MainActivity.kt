@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -363,6 +364,7 @@ private fun KasirMainShell(
                     // Laporan Umum
                     AppScreen.LAPORAN_HARIAN -> LaporanHarianScreen(viewModel)
                     AppScreen.LAPORAN_PENJUALAN -> LaporanPenjualanScreen(viewModel)
+                    AppScreen.LAPORAN_ARUS_KAS -> LaporanArusKasScreen(viewModel)
                     AppScreen.LAPORAN_BULANAN -> LaporanBulananScreen(viewModel)
                     AppScreen.LAPORAN_TAHUNAN -> LaporanTahunanScreen(viewModel)
                     AppScreen.LAPORAN_SALDO -> LaporanSaldoScreen(viewModel)
@@ -415,6 +417,7 @@ private fun iconForScreen(screen: AppScreen): ImageVector = when (screen) {
     AppScreen.PEMINDAHAN_SALDO -> Icons.Default.SwapHoriz
     AppScreen.LAPORAN_HARIAN -> Icons.Default.Today
     AppScreen.LAPORAN_PENJUALAN -> Icons.Default.ShoppingBag
+    AppScreen.LAPORAN_ARUS_KAS -> Icons.AutoMirrored.Filled.MenuBook
     AppScreen.LAPORAN_BULANAN -> Icons.Default.DateRange
     AppScreen.LAPORAN_TAHUNAN -> Icons.Default.EventNote
     AppScreen.LAPORAN_SALDO -> Icons.Default.AccountBalanceWallet

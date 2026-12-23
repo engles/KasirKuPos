@@ -44,7 +44,8 @@ data class CashFlowLedgerSnapshot(
     val totalCredit: Long,
     val netChange: Long,
     val closingBalance: Long,
-    val isFullReconciled: Boolean
+    val isFullReconciled: Boolean,
+    val searchQuery: String = ""
 )
 
 object CashFlowPdfHelper {
@@ -83,8 +84,11 @@ object CashFlowPdfHelper {
         period: CashFlowPeriod,
         filterType: String,
         filterBoxId: Long?,
-        referenceTimeMs: Long = System.currentTimeMillis()
+        referenceTimeMs: Long = System.currentTimeMillis(),
+        searchQuery: String = ""
     ): CashFlowLedgerSnapshot {
+        val normalizedQuery = searchQuery.trim()
+        val queryLower = normalizedQuery.lowercase(Locale("in", "ID"))
         val dayKey = formatDayKey(referenceTimeMs)
         val monthKey = formatMonthKey(referenceTimeMs)
 
@@ -103,11 +107,20 @@ object CashFlowPdfHelper {
         }
 
         val filteredEntries = matchingPeriod.filter { cf ->
-            when (filterType) {
+            val typeOk = when (filterType) {
                 "IN" -> isDebitType(cf.type)
                 "OUT" -> !isDebitType(cf.type)
                 else -> true
             }
+            if (!typeOk) return@filter false
+            if (queryLower.isEmpty()) return@filter true
+            val humanCat = humanCategory(cf.category)
+            cf.description.lowercase(Locale("in", "ID")).contains(queryLower) ||
+                cf.category.lowercase(Locale("in", "ID")).contains(queryLower) ||
+                humanCat.lowercase(Locale("in", "ID")).contains(queryLower) ||
+                cf.cashboxName.lowercase(Locale("in", "ID")).contains(queryLower) ||
+                cf.referenceNo.lowercase(Locale("in", "ID")).contains(queryLower) ||
+                cf.operatorName.lowercase(Locale("in", "ID")).contains(queryLower)
         }.sortedWith(compareBy<CashFlowEntity>({ it.timestamp }, { it.id }))
 
         val cashboxLabel = if (filterBoxId == null) {
@@ -116,7 +129,7 @@ object CashFlowPdfHelper {
             cashboxes.firstOrNull { it.id == filterBoxId }?.name ?: "Akun #$filterBoxId"
         }
 
-        val isFullReconciled = filterType == "ALL"
+        val isFullReconciled = filterType == "ALL" && normalizedQuery.isEmpty()
         val openingBalance = if (isFullReconciled) {
             val currentCashboxBalance = if (filterBoxId == null) {
                 cashboxes.sumOf { it.balance }
@@ -167,7 +180,8 @@ object CashFlowPdfHelper {
             totalCredit = totalCredit,
             netChange = totalDebit - totalCredit,
             closingBalance = running,
-            isFullReconciled = isFullReconciled
+            isFullReconciled = isFullReconciled,
+            searchQuery = normalizedQuery
         )
     }
 
@@ -193,6 +207,7 @@ object CashFlowPdfHelper {
             add("Periode: ${snapshot.period.label}")
             add("Akun: ${snapshot.cashboxLabel}")
             add("Filter: $typeLabel")
+            if (snapshot.searchQuery.isNotBlank()) add("Cari: \"${snapshot.searchQuery}\"")
             add("Dicetak oleh: $operatorName")
         }.joinToString(" • ")
 
