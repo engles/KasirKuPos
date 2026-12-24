@@ -2,8 +2,8 @@ name: Release on Tag
 
 on:
   push:
-    tags:
-      - "*"
+    branches: [main, master]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag_name:
