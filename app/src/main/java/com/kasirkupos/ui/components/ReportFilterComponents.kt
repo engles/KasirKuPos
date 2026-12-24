@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kasirkupos.util.formatDayKey
 import com.kasirkupos.util.formatMonthKey
+import com.kasirkupos.util.formatYearKey
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -86,6 +87,27 @@ object ReportDateFilterUtils {
         val cal = Calendar.getInstance().apply { timeInMillis = millis }
         return cal.get(Calendar.YEAR) to (cal.get(Calendar.MONTH) + 1)
     }
+
+    fun extractYear(millis: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        return cal.get(Calendar.YEAR)
+    }
+
+    fun shiftYearMillis(baseMillis: Long, deltaYears: Int): Long {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = baseMillis
+            set(Calendar.MONTH, Calendar.JANUARY)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.YEAR, deltaYears)
+        }
+        return cal.timeInMillis
+    }
+
+    fun yearMillis(year: Int): Long = monthYearMillis(year, 1)
 
     fun localMillisToUtcMidnight(localMillis: Long): Long {
         val localCal = Calendar.getInstance().apply { timeInMillis = localMillis }
@@ -435,6 +457,205 @@ private fun MonthYearPickerDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(ReportDateFilterUtils.monthYearMillis(pickedYear, pickedMonth)) },
+                modifier = Modifier.testTag("${testTagPrefix}_dialog_confirm")
+            ) {
+                Text("Pilih")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("${testTagPrefix}_dialog_cancel")
+            ) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun YearFilterBar(
+    selectedYearMillis: Long,
+    onSelectYearMillis: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "year_filter"
+) {
+    var showYearPicker by remember { mutableStateOf(false) }
+    val currentYearKey = remember { formatYearKey(System.currentTimeMillis()) }
+    val selectedYearKey = formatYearKey(selectedYearMillis)
+    val isCurrentYear = selectedYearKey == currentYearKey
+    val labelText = remember(selectedYearKey, isCurrentYear) {
+        if (isCurrentYear) "Tahun $selectedYearKey (Tahun Ini)" else "Tahun $selectedYearKey"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(
+                onClick = { onSelectYearMillis(ReportDateFilterUtils.shiftYearMillis(selectedYearMillis, -1)) },
+                modifier = Modifier.testTag("${testTagPrefix}_prev_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Tahun sebelumnya"
+                )
+            }
+
+            OutlinedButton(
+                onClick = { showYearPicker = true },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("${testTagPrefix}_pick_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DateRange,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = { onSelectYearMillis(ReportDateFilterUtils.shiftYearMillis(selectedYearMillis, 1)) },
+                modifier = Modifier.testTag("${testTagPrefix}_next_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Tahun berikutnya"
+                )
+            }
+
+            if (!isCurrentYear) {
+                TextButton(
+                    onClick = { onSelectYearMillis(System.currentTimeMillis()) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("${testTagPrefix}_current_btn")
+                ) {
+                    Text("Tahun Ini", maxLines = 1)
+                }
+            }
+        }
+    }
+
+    if (showYearPicker) {
+        YearPickerDialog(
+            initialYear = ReportDateFilterUtils.extractYear(selectedYearMillis),
+            onDismiss = { showYearPicker = false },
+            onConfirm = { pickedYear ->
+                onSelectYearMillis(ReportDateFilterUtils.yearMillis(pickedYear))
+                showYearPicker = false
+            },
+            testTagPrefix = testTagPrefix
+        )
+    }
+}
+
+@Composable
+private fun YearPickerDialog(
+    initialYear: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+    testTagPrefix: String
+) {
+    var pickedYear by remember(initialYear) { mutableIntStateOf(initialYear) }
+    var pageStartYear by remember(initialYear) { mutableIntStateOf(initialYear - 4) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pilih Tahun") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { pageStartYear -= 9 },
+                        modifier = Modifier.testTag("${testTagPrefix}_page_prev_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Rentang tahun sebelumnya")
+                    }
+                    Text(
+                        text = "$pageStartYear – ${pageStartYear + 8}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = { pageStartYear += 9 },
+                        modifier = Modifier.testTag("${testTagPrefix}_page_next_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Rentang tahun berikutnya")
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (rowIdx in 0 until 3) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (colIdx in 0 until 3) {
+                                val yr = pageStartYear + rowIdx * 3 + colIdx
+                                val isSelected = pickedYear == yr
+                                if (isSelected) {
+                                    Button(
+                                        onClick = { pickedYear = yr },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("${testTagPrefix}_year_$yr")
+                                    ) {
+                                        Text(yr.toString(), fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { pickedYear = yr },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("${testTagPrefix}_year_$yr")
+                                    ) {
+                                        Text(yr.toString())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(pickedYear) },
                 modifier = Modifier.testTag("${testTagPrefix}_dialog_confirm")
             ) {
                 Text("Pilih")

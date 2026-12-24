@@ -730,4 +730,77 @@ class ExampleUnitTest {
     assertEquals(100000L, emptyDec22Ledger.closingBalance)
     assertTrue(emptyDec22Ledger.periodDetailLabel.contains("Harian"))
   }
+
+  @Test
+  fun annualYearFilterAndStockMutationReport_computesTotalsAndFilters() {
+    val y2026 = com.kasirkupos.ui.components.ReportDateFilterUtils.yearMillis(2026)
+    val y2025 = com.kasirkupos.ui.components.ReportDateFilterUtils.shiftYearMillis(y2026, -1)
+    assertEquals("2026", com.kasirkupos.util.formatYearKey(y2026))
+    assertEquals("2025", com.kasirkupos.util.formatYearKey(y2025))
+    assertEquals(2025, com.kasirkupos.ui.components.ReportDateFilterUtils.extractYear(y2025))
+
+    // Menu registration & role access
+    assertEquals(com.kasirkupos.ui.navigation.MenuGroup.LAPORAN_UMUM, AppScreen.LAPORAN_MUTASI_STOK.group)
+    assertTrue(RoleMenuDefaults.KASIR_DEFAULT.contains(AppScreen.LAPORAN_MUTASI_STOK.menuKey))
+    assertTrue(
+      com.kasirkupos.data.local.StoreSettingsEntity().kasirMenuKeys.split(",")
+        .contains(AppScreen.LAPORAN_MUTASI_STOK.menuKey)
+    )
+
+    val products = listOf(
+      com.kasirkupos.data.local.ProductEntity(
+        id = 1L, barcode = "899001", sku = "SKU-KOP", name = "Kopi Arabika",
+        categoryId = 1L, buyPrice = 12000L, sellPrice = 18000L, stock = 18, unit = "Pack"
+      ),
+      com.kasirkupos.data.local.ProductEntity(
+        id = 2L, barcode = "899002", sku = "SKU-GUL", name = "Gula Aren",
+        categoryId = 1L, buyPrice = 10000L, sellPrice = 15000L, stock = 7, unit = "Pcs"
+      )
+    )
+
+    val movements = listOf(
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 1L, productId = 1L, productName = "Kopi Arabika", type = "PURCHASE",
+        qtyChange = 20, stockAfter = 20, note = "Pembelian PB-01", timestamp = y2026 + 1000L
+      ),
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 2L, productId = 1L, productName = "Kopi Arabika", type = "SALE",
+        qtyChange = -2, stockAfter = 18, note = "Penjualan INV-01", timestamp = y2026 + 2000L
+      ),
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 3L, productId = 2L, productName = "Gula Aren", type = "ADJUST",
+        qtyChange = -3, stockAfter = 7, note = "Opname rusak", timestamp = y2025 + 3000L
+      )
+    )
+
+    val snap2026 = com.kasirkupos.util.StockMutationPdfHelper.buildSnapshot(
+      allMovements = movements,
+      products = products,
+      period = com.kasirkupos.util.StockMutationPeriod.TAHUN_INI,
+      filterType = com.kasirkupos.util.StockMutationFilterType.ALL,
+      referenceTimeMs = y2026
+    )
+    assertEquals(2, snap2026.rows.size)
+    assertEquals(20, snap2026.totalIn)
+    assertEquals(2, snap2026.totalOut)
+    assertEquals(18, snap2026.netChange)
+    assertEquals(0, snap2026.rows[0].stockBefore)
+    assertEquals(20, snap2026.rows[1].stockBefore)
+    assertEquals(1, snap2026.productSummaries.size)
+    assertEquals("Pack", snap2026.productSummaries[0].unit)
+
+    val snap2025Adjust = com.kasirkupos.util.StockMutationPdfHelper.buildSnapshot(
+      allMovements = movements,
+      products = products,
+      period = com.kasirkupos.util.StockMutationPeriod.TAHUN_INI,
+      filterType = com.kasirkupos.util.StockMutationFilterType.PENYESUAIAN,
+      referenceTimeMs = y2025,
+      searchQuery = "SKU-GUL"
+    )
+    assertEquals(1, snap2025Adjust.rows.size)
+    assertEquals(0, snap2025Adjust.totalIn)
+    assertEquals(3, snap2025Adjust.totalOut)
+    assertEquals(-3, snap2025Adjust.netChange)
+    assertEquals(10, snap2025Adjust.rows[0].stockBefore)
+  }
 }

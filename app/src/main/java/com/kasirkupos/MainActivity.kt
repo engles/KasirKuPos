@@ -365,6 +365,7 @@ private fun KasirMainShell(
                     AppScreen.LAPORAN_HARIAN -> LaporanHarianScreen(viewModel)
                     AppScreen.LAPORAN_PENJUALAN -> LaporanPenjualanScreen(viewModel)
                     AppScreen.LAPORAN_ARUS_KAS -> LaporanArusKasScreen(viewModel)
+                    AppScreen.LAPORAN_MUTASI_STOK -> LaporanMutasiStokScreen(viewModel)
                     AppScreen.LAPORAN_BULANAN -> LaporanBulananScreen(viewModel)
                     AppScreen.LAPORAN_TAHUNAN -> LaporanTahunanScreen(viewModel)
                     AppScreen.LAPORAN_SALDO -> LaporanSaldoScreen(viewModel)
@@ -418,6 +419,7 @@ private fun iconForScreen(screen: AppScreen): ImageVector = when (screen) {
     AppScreen.LAPORAN_HARIAN -> Icons.Default.Today
     AppScreen.LAPORAN_PENJUALAN -> Icons.Default.ShoppingBag
     AppScreen.LAPORAN_ARUS_KAS -> Icons.AutoMirrored.Filled.MenuBook
+    AppScreen.LAPORAN_MUTASI_STOK -> Icons.Default.SwapVert
     AppScreen.LAPORAN_BULANAN -> Icons.Default.DateRange
     AppScreen.LAPORAN_TAHUNAN -> Icons.Default.EventNote
     AppScreen.LAPORAN_SALDO -> Icons.Default.AccountBalanceWallet

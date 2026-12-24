@@ -32,6 +32,7 @@ import com.kasirkupos.ui.components.MonthFilterBar
 import com.kasirkupos.ui.components.ReportDateFilterUtils
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
+import com.kasirkupos.ui.components.YearFilterBar
 import com.kasirkupos.ui.theme.DangerRed
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
 import com.kasirkupos.ui.theme.SuccessGreen
@@ -295,13 +296,19 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
 fun LaporanTahunanScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
+    val returns by viewModel.returns.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
-    val yearKey = remember { formatYearKey(System.currentTimeMillis()) }
+    var selectedYearMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val yearKey = remember(selectedYearMillis) { formatYearKey(selectedYearMillis) }
 
-    val yearSales = remember(sales, yearKey) { sales.filter { formatYearKey(it.timestamp) == yearKey } }
-    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
+    val yearSales = remember(sales, yearKey) {
+        SalesReportAggregator.sortByQueueNumberDesc(sales.filter { formatYearKey(it.timestamp) == yearKey })
+    }
+    val itemsBySale = remember(allSaleItems, returns) {
+        SalesReportAggregator.effectiveSaleItemsForReport(allSaleItems, returns).groupBy { it.saleId }
+    }
     val yearPurchases = remember(purchases, yearKey) { purchases.filter { formatYearKey(it.timestamp) == yearKey } }
 
     val monthlyBars = remember(yearSales) {
@@ -323,26 +330,33 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
             SectionHeader("Laporan Tahunan", "Tahun $yearKey")
         }
         item {
+            YearFilterBar(
+                selectedYearMillis = selectedYearMillis,
+                onSelectYearMillis = { selectedYearMillis = it },
+                testTagPrefix = "annual_report_year_filter"
+            )
+        }
+        item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatSummaryCard("Omzet Tahunan", formatRupiah(yearSales.sumOf { it.total }), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
-                StatSummaryCard("Pembelian Tahunan", formatRupiah(yearPurchases.sumOf { it.total }), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                StatSummaryCard("Omzet ($yearKey)", formatRupiah(yearSales.sumOf { it.total }), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pembelian ($yearKey)", formatRupiah(yearPurchases.sumOf { it.total }), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
             }
         }
         item {
             Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Performa Penjualan 12 Bulan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Performa Penjualan 12 Bulan ($yearKey)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
                     SimpleBarChart(bars = monthlyBars, modifier = Modifier.fillMaxWidth().height(180.dp))
                 }
             }
         }
         item {
-            SectionHeader("Riwayat Transaksi Tahun Ini (${yearSales.size})", "Lengkap dengan rincian item per nota")
+            SectionHeader("Riwayat Transaksi ($yearKey • ${yearSales.size})", "Lengkap dengan rincian item per nota")
         }
         if (yearSales.isEmpty()) {
             item {
-                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Tahun Ini", "Riwayat nota penjualan tahun ini akan muncul di sini.")
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada tahun $yearKey.")
             }
         } else {
             items(yearSales, key = { it.id }) { s ->
