@@ -26,7 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kasirkupos.data.local.SaleEntity
 import com.kasirkupos.data.local.SaleItemEntity
+import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
+import com.kasirkupos.ui.components.MonthFilterBar
+import com.kasirkupos.ui.components.ReportDateFilterUtils
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
 import com.kasirkupos.ui.theme.DangerRed
@@ -50,23 +53,26 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
     val operatorName = currentOperator?.name ?: "Kasir"
-    val todayKey = remember { formatDayKey(System.currentTimeMillis()) }
+    var selectedDayMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val selectedDayKey = remember(selectedDayMillis) { formatDayKey(selectedDayMillis) }
+    val selectedDayLabel = remember(selectedDayMillis) { ReportDateFilterUtils.formatDayDisplay(selectedDayMillis) }
+    val isToday = remember(selectedDayKey) { selectedDayKey == formatDayKey(System.currentTimeMillis()) }
 
-    val todaySales = remember(sales, todayKey) {
+    val daySales = remember(sales, selectedDayKey) {
         SalesReportAggregator.sortByQueueNumberDesc(
-            sales.filter { formatDayKey(it.timestamp) == todayKey }
+            sales.filter { formatDayKey(it.timestamp) == selectedDayKey }
         )
     }
     val itemsBySale = remember(allSaleItems, returns) {
         SalesReportAggregator.effectiveSaleItemsForReport(allSaleItems, returns).groupBy { it.saleId }
     }
-    val todayExpenses = remember(cashFlows, todayKey) {
+    val dayExpenses = remember(cashFlows, selectedDayKey) {
         cashFlows.filter {
-            formatDayKey(it.timestamp) == todayKey &&
+            formatDayKey(it.timestamp) == selectedDayKey &&
                 (it.category == "PENGELUARAN_UMUM" || it.category == "PENGELUARAN_PENGIRIMAN")
         }.sumOf { it.amount }
     }
-    val totalOmzet = todaySales.sumOf { it.total }
+    val totalOmzet = daySales.sumOf { it.total }
     val totalHutang = remember(debtsReceivables) {
         debtsReceivables.filter { it.type == "HUTANG" }.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
     }
@@ -79,7 +85,17 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            SectionHeader("Laporan Harian", "Ringkasan hari ini ($todayKey)")
+            SectionHeader(
+                title = "Laporan Harian",
+                subtitle = if (isToday) "Ringkasan hari ini ($selectedDayLabel)" else "Ringkasan tanggal $selectedDayLabel"
+            )
+        }
+        item {
+            DayFilterBar(
+                selectedDayMillis = selectedDayMillis,
+                onSelectDayMillis = { selectedDayMillis = it },
+                testTagPrefix = "daily_report_day_filter"
+            )
         }
         item {
             Row(
@@ -92,11 +108,11 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
                             context = context,
                             settings = settings,
                             operatorName = operatorName,
-                            todayKey = todayKey,
-                            todaySales = todaySales,
+                            todayKey = selectedDayKey,
+                            todaySales = daySales,
                             itemsBySale = itemsBySale,
                             totalOmzet = totalOmzet,
-                            todayExpenses = todayExpenses,
+                            todayExpenses = dayExpenses,
                             totalHutang = totalHutang,
                             totalPiutang = totalPiutang,
                             showCostAndProfit = showCostAndProfit
@@ -117,11 +133,11 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
                             context = context,
                             settings = settings,
                             operatorName = operatorName,
-                            todayKey = todayKey,
-                            todaySales = todaySales,
+                            todayKey = selectedDayKey,
+                            todaySales = daySales,
                             itemsBySale = itemsBySale,
                             totalOmzet = totalOmzet,
-                            todayExpenses = todayExpenses,
+                            todayExpenses = dayExpenses,
                             totalHutang = totalHutang,
                             totalPiutang = totalPiutang,
                             showCostAndProfit = showCostAndProfit
@@ -140,14 +156,14 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatSummaryCard("Omzet Hari Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
-                StatSummaryCard("Pengeluaran", formatRupiah(todayExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
+                StatSummaryCard(if (isToday) "Omzet Hari Ini" else "Omzet Tanggal Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pengeluaran", formatRupiah(dayExpenses), Icons.Default.TrendingDown, DangerRed, Modifier.weight(1f))
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatSummaryCard("Jumlah Transaksi", "${todaySales.size} Nota", Icons.Default.ReceiptLong, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                StatSummaryCard("Estimasi Bersih", formatRupiah(totalOmzet - todayExpenses), Icons.Default.AccountBalanceWallet, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                StatSummaryCard("Jumlah Transaksi", "${daySales.size} Nota", Icons.Default.ReceiptLong, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                StatSummaryCard("Estimasi Bersih", formatRupiah(totalOmzet - dayExpenses), Icons.Default.AccountBalanceWallet, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
             }
         }
         item {
@@ -158,14 +174,14 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
         }
         item {
             Spacer(Modifier.height(4.dp))
-            SectionHeader("Riwayat Transaksi Hari Ini", "Klik nota untuk cetak Bluetooth / PDF / WhatsApp")
+            SectionHeader("Riwayat Transaksi ($selectedDayLabel)", "Klik nota untuk cetak Bluetooth / PDF / WhatsApp")
         }
-        if (todaySales.isEmpty()) {
+        if (daySales.isEmpty()) {
             item {
-                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Hari Ini", "Transaksi penjualan hari ini akan tampil di sini.")
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada transaksi penjualan pada tanggal $selectedDayLabel.")
             }
         } else {
-            items(todaySales, key = { it.id }) { s ->
+            items(daySales, key = { it.id }) { s ->
                 SaleHistoryCard(
                     sale = s,
                     items = itemsBySale[s.id].orEmpty(),
@@ -181,14 +197,22 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
 fun LaporanBulananScreen(viewModel: PosViewModel) {
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
+    val returns by viewModel.returns.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
 
-    val monthKey = remember { formatMonthKey(System.currentTimeMillis()) }
-    val monthSales = remember(sales, monthKey) { sales.filter { formatMonthKey(it.timestamp) == monthKey } }
-    val itemsBySale = remember(allSaleItems) { allSaleItems.groupBy { it.saleId } }
+    var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val monthKey = remember(selectedMonthMillis) { formatMonthKey(selectedMonthMillis) }
+    val monthLabel = remember(selectedMonthMillis) { ReportDateFilterUtils.formatMonthDisplay(selectedMonthMillis) }
+
+    val monthSales = remember(sales, monthKey) {
+        SalesReportAggregator.sortByQueueNumberDesc(sales.filter { formatMonthKey(it.timestamp) == monthKey })
+    }
+    val itemsBySale = remember(allSaleItems, returns) {
+        SalesReportAggregator.effectiveSaleItemsForReport(allSaleItems, returns).groupBy { it.saleId }
+    }
     val monthPurchases = remember(purchases, monthKey) { purchases.filter { formatMonthKey(it.timestamp) == monthKey } }
     val monthExpenses = remember(cashFlows, monthKey) {
         cashFlows.filter {
@@ -213,11 +237,18 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SectionHeader("Laporan Bulanan", "Periode $monthKey")
+            SectionHeader("Laporan Bulanan", "Periode $monthLabel")
+        }
+        item {
+            MonthFilterBar(
+                selectedMonthMillis = selectedMonthMillis,
+                onSelectMonthMillis = { selectedMonthMillis = it },
+                testTagPrefix = "monthly_report_month_filter"
+            )
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatSummaryCard("Penjualan Bulan Ini", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Penjualan Bulan", formatRupiah(totalOmzet), Icons.Default.TrendingUp, SuccessGreen, Modifier.weight(1f))
                 StatSummaryCard("Pembelian Stok", formatRupiah(totalBeli), Icons.Default.ShoppingCart, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
             }
         }
@@ -230,10 +261,10 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
         item {
             Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Grafik Omzet Harian (Bulan Ini)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Grafik Omzet Harian ($monthLabel)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
                     if (dailyBars.isEmpty()) {
-                        Text("Belum ada data penjualan bulan ini.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Belum ada data penjualan pada $monthLabel.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         SimpleBarChart(bars = dailyBars, modifier = Modifier.fillMaxWidth().height(170.dp))
                     }
@@ -241,11 +272,11 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
             }
         }
         item {
-            SectionHeader("Riwayat Transaksi Bulan Ini (${monthSales.size})", "Lengkap dengan rincian item per nota")
+            SectionHeader("Riwayat Transaksi ($monthLabel • ${monthSales.size})", "Lengkap dengan rincian item per nota")
         }
         if (monthSales.isEmpty()) {
             item {
-                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi Bulan Ini", "Riwayat nota penjualan bulan ini akan muncul di sini.")
+                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada bulan $monthLabel.")
             }
         } else {
             items(monthSales, key = { it.id }) { s ->

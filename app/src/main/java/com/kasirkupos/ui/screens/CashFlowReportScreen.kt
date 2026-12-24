@@ -26,7 +26,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
+import com.kasirkupos.ui.components.MonthFilterBar
 import com.kasirkupos.ui.components.PdfPreviewDialog
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.theme.DangerRed
@@ -118,6 +120,8 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedPeriod by remember { mutableStateOf(CashFlowPeriod.BULAN_INI) }
+    var selectedDayMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var filterType by remember { mutableStateOf("ALL") }
     var filterBoxId by remember { mutableStateOf<Long?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -128,13 +132,20 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     var isGeneratingPdf by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
 
-    val snapshot = remember(cashFlows, cashboxes, selectedPeriod, filterType, filterBoxId, searchQuery) {
+    val referenceTimeMs = when (selectedPeriod) {
+        CashFlowPeriod.HARI_INI -> selectedDayMillis
+        CashFlowPeriod.BULAN_INI -> selectedMonthMillis
+        CashFlowPeriod.SEMUA -> System.currentTimeMillis()
+    }
+
+    val snapshot = remember(cashFlows, cashboxes, selectedPeriod, filterType, filterBoxId, searchQuery, referenceTimeMs) {
         CashFlowPdfHelper.buildLedgerSnapshot(
             allCashFlows = cashFlows,
             cashboxes = cashboxes,
             period = selectedPeriod,
             filterType = filterType,
             filterBoxId = filterBoxId,
+            referenceTimeMs = referenceTimeMs,
             searchQuery = searchQuery
         )
     }
@@ -265,6 +276,24 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
             }
         }
 
+        if (selectedPeriod == CashFlowPeriod.HARI_INI) {
+            Spacer(Modifier.height(4.dp))
+            DayFilterBar(
+                selectedDayMillis = selectedDayMillis,
+                onSelectDayMillis = { selectedDayMillis = it },
+                testTagPrefix = "jurnal_day_filter"
+            )
+            Spacer(Modifier.height(4.dp))
+        } else if (selectedPeriod == CashFlowPeriod.BULAN_INI) {
+            Spacer(Modifier.height(4.dp))
+            MonthFilterBar(
+                selectedMonthMillis = selectedMonthMillis,
+                onSelectMonthMillis = { selectedMonthMillis = it },
+                testTagPrefix = "jurnal_month_filter"
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+
         // Type & cashbox filters
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -344,7 +373,7 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     if (showPdfPreview) {
         PdfPreviewDialog(
             title = "Laporan Arus Kas & Jurnal",
-            subtitle = "${snapshot.period.label} • ${snapshot.cashboxLabel}",
+            subtitle = "${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }} • ${snapshot.cashboxLabel}",
             pdfFile = previewPdfFile,
             isGenerating = isGeneratingPdf,
             errorMessage = pdfError,

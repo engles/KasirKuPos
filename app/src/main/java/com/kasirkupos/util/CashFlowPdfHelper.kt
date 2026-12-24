@@ -22,8 +22,8 @@ import java.util.Locale
 
 enum class CashFlowPeriod(val label: String) {
     SEMUA("Semua Waktu"),
-    HARI_INI("Hari Ini"),
-    BULAN_INI("Bulan Ini")
+    HARI_INI("Harian"),
+    BULAN_INI("Bulanan")
 }
 
 data class CashFlowLedgerRow(
@@ -45,7 +45,8 @@ data class CashFlowLedgerSnapshot(
     val netChange: Long,
     val closingBalance: Long,
     val isFullReconciled: Boolean,
-    val searchQuery: String = ""
+    val searchQuery: String = "",
+    val periodDetailLabel: String = ""
 )
 
 object CashFlowPdfHelper {
@@ -129,6 +130,15 @@ object CashFlowPdfHelper {
             cashboxes.firstOrNull { it.id == filterBoxId }?.name ?: "Akun #$filterBoxId"
         }
 
+        val periodDetailLabel = when (period) {
+            CashFlowPeriod.SEMUA -> CashFlowPeriod.SEMUA.label
+            CashFlowPeriod.HARI_INI -> "Harian (${formatDateOnly(referenceTimeMs)})"
+            CashFlowPeriod.BULAN_INI -> {
+                val monthFmt = SimpleDateFormat("MMMM yyyy", Locale("in", "ID")).format(Date(referenceTimeMs))
+                "Bulanan ($monthFmt)"
+            }
+        }
+
         val isFullReconciled = filterType == "ALL" && normalizedQuery.isEmpty()
         val openingBalance = if (isFullReconciled) {
             val currentCashboxBalance = if (filterBoxId == null) {
@@ -137,15 +147,24 @@ object CashFlowPdfHelper {
                 cashboxes.firstOrNull { it.id == filterBoxId }?.balance ?: 0L
             }
             val periodFirstEntry = filteredEntries.firstOrNull()
-            val deltaFromPeriodStartOnward = if (period == CashFlowPeriod.SEMUA) {
-                scopedByBox.sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
-            } else if (periodFirstEntry != null) {
-                scopedByBox.filter {
-                    it.timestamp > periodFirstEntry.timestamp ||
-                        (it.timestamp == periodFirstEntry.timestamp && it.id >= periodFirstEntry.id)
-                }.sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
-            } else {
-                0L
+            val deltaFromPeriodStartOnward = when {
+                period == CashFlowPeriod.SEMUA -> {
+                    scopedByBox.sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
+                }
+                periodFirstEntry != null -> {
+                    scopedByBox.filter {
+                        it.timestamp > periodFirstEntry.timestamp ||
+                            (it.timestamp == periodFirstEntry.timestamp && it.id >= periodFirstEntry.id)
+                    }.sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
+                }
+                period == CashFlowPeriod.HARI_INI -> {
+                    scopedByBox.filter { formatDayKey(it.timestamp) > dayKey }
+                        .sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
+                }
+                else -> {
+                    scopedByBox.filter { formatMonthKey(it.timestamp) > monthKey }
+                        .sumOf { if (isDebitType(it.type)) it.amount else -it.amount }
+                }
             }
             currentCashboxBalance - deltaFromPeriodStartOnward
         } else {
@@ -181,7 +200,8 @@ object CashFlowPdfHelper {
             netChange = totalDebit - totalCredit,
             closingBalance = running,
             isFullReconciled = isFullReconciled,
-            searchQuery = normalizedQuery
+            searchQuery = normalizedQuery,
+            periodDetailLabel = periodDetailLabel
         )
     }
 
@@ -203,8 +223,9 @@ object CashFlowPdfHelper {
             "OUT" -> "Kredit / Uang Keluar Saja"
             else -> "Semua Mutasi (Debet & Kredit)"
         }
+        val effectivePeriodLabel = snapshot.periodDetailLabel.ifBlank { snapshot.period.label }
         val subtitle = buildList {
-            add("Periode: ${snapshot.period.label}")
+            add("Periode: $effectivePeriodLabel")
             add("Akun: ${snapshot.cashboxLabel}")
             add("Filter: $typeLabel")
             if (snapshot.searchQuery.isNotBlank()) add("Cari: \"${snapshot.searchQuery}\"")
@@ -256,10 +277,11 @@ object CashFlowPdfHelper {
     ) {
         try {
             val file = generateCashFlowPdfFile(context, settings, operatorName, snapshot)
+            val periodLabel = snapshot.periodDetailLabel.ifBlank { snapshot.period.label }
             ReportPdfHelper.sharePdfFile(
                 context = context,
                 pdfFile = file,
-                subject = "Laporan Arus Kas (${snapshot.period.label}) - ${settings.storeName}",
+                subject = "Laporan Arus Kas ($periodLabel) - ${settings.storeName}",
                 chooserTitle = "Bagikan Laporan Arus Kas PDF"
             )
         } catch (e: Exception) {
@@ -526,7 +548,7 @@ object CashFlowPdfHelper {
         private fun drawContinuationHeader() {
             val c = canvas ?: return
             c.drawText("${settings.storeName} — LAPORAN ARUS KAS (Lanjutan)", MARGIN_X, y + 8f, subtitlePaint)
-            drawRightText(c, snapshot.period.label, X_RIGHT, y + 8f, mutedPaint)
+            drawRightText(c, snapshot.periodDetailLabel.ifBlank { snapshot.period.label }, X_RIGHT, y + 8f, mutedPaint)
             y += 14f
             c.drawLine(MARGIN_X, y, X_RIGHT, y, borderStrokePaint)
             y += 10f

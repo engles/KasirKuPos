@@ -23,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kasirkupos.data.local.CashboxEntity
 import com.kasirkupos.data.local.DebtReceivableEntity
+import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
+import com.kasirkupos.ui.components.MonthFilterBar
 import com.kasirkupos.ui.components.PdfPreviewDialog
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
@@ -455,6 +457,8 @@ fun ArusUangScreen(viewModel: PosViewModel) {
     val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedPeriod by remember { mutableStateOf(CashFlowPeriod.SEMUA) }
+    var selectedDayMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var filterType by remember { mutableStateOf("ALL") }
     var filterBoxId by remember { mutableStateOf<Long?>(null) }
 
@@ -463,13 +467,20 @@ fun ArusUangScreen(viewModel: PosViewModel) {
     var isGeneratingPdf by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
 
-    val snapshot = remember(cashFlows, cashboxes, selectedPeriod, filterType, filterBoxId) {
+    val referenceTimeMs = when (selectedPeriod) {
+        CashFlowPeriod.HARI_INI -> selectedDayMillis
+        CashFlowPeriod.BULAN_INI -> selectedMonthMillis
+        CashFlowPeriod.SEMUA -> System.currentTimeMillis()
+    }
+
+    val snapshot = remember(cashFlows, cashboxes, selectedPeriod, filterType, filterBoxId, referenceTimeMs) {
         CashFlowPdfHelper.buildLedgerSnapshot(
             allCashFlows = cashFlows,
             cashboxes = cashboxes,
             period = selectedPeriod,
             filterType = filterType,
-            filterBoxId = filterBoxId
+            filterBoxId = filterBoxId,
+            referenceTimeMs = referenceTimeMs
         )
     }
 
@@ -549,6 +560,24 @@ fun ArusUangScreen(viewModel: PosViewModel) {
                     modifier = Modifier.testTag("arus_period_${period.name.lowercase()}")
                 )
             }
+        }
+
+        if (selectedPeriod == CashFlowPeriod.HARI_INI) {
+            Spacer(Modifier.height(4.dp))
+            DayFilterBar(
+                selectedDayMillis = selectedDayMillis,
+                onSelectDayMillis = { selectedDayMillis = it },
+                testTagPrefix = "arus_day_filter"
+            )
+            Spacer(Modifier.height(4.dp))
+        } else if (selectedPeriod == CashFlowPeriod.BULAN_INI) {
+            Spacer(Modifier.height(4.dp))
+            MonthFilterBar(
+                selectedMonthMillis = selectedMonthMillis,
+                onSelectMonthMillis = { selectedMonthMillis = it },
+                testTagPrefix = "arus_month_filter"
+            )
+            Spacer(Modifier.height(4.dp))
         }
 
         // Type & cashbox filters
@@ -687,7 +716,7 @@ fun ArusUangScreen(viewModel: PosViewModel) {
     if (showPdfPreview) {
         PdfPreviewDialog(
             title = "Preview Laporan Arus Kas",
-            subtitle = "${snapshot.period.label} • ${snapshot.cashboxLabel}",
+            subtitle = "${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }} • ${snapshot.cashboxLabel}",
             pdfFile = previewPdfFile,
             isGenerating = isGeneratingPdf,
             errorMessage = pdfError,
@@ -700,10 +729,11 @@ fun ArusUangScreen(viewModel: PosViewModel) {
                 )
             },
             onShare = { file ->
+                val periodLabel = snapshot.periodDetailLabel.ifBlank { snapshot.period.label }
                 ReportPdfHelper.sharePdfFile(
                     context = context,
                     pdfFile = file,
-                    subject = "Laporan Arus Kas (${snapshot.period.label}) - ${settings.storeName}",
+                    subject = "Laporan Arus Kas ($periodLabel) - ${settings.storeName}",
                     chooserTitle = "Bagikan Laporan Arus Kas PDF"
                 )
             }

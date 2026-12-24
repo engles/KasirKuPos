@@ -24,7 +24,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kasirkupos.data.local.ReturnRecordEntity
 import com.kasirkupos.data.local.SaleEntity
 import com.kasirkupos.data.local.SaleItemEntity
+import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
+import com.kasirkupos.ui.components.MonthFilterBar
+import com.kasirkupos.ui.components.ReportDateFilterUtils
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
 import com.kasirkupos.ui.theme.DangerRed
@@ -38,8 +41,8 @@ import com.kasirkupos.util.formatRupiah
 import com.kasirkupos.util.formatYearKey
 
 enum class SalesReportPeriod(val label: String) {
-    HARI_INI("Hari Ini"),
-    BULAN_INI("Bulan Ini"),
+    HARI_INI("Harian"),
+    BULAN_INI("Bulanan"),
     TAHUN_INI("Tahun Ini"),
     SEMUA("Semua")
 }
@@ -244,15 +247,32 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
     val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedPeriod by remember { mutableStateOf(SalesReportPeriod.HARI_INI) }
+    var selectedDayMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Per Item Barang, 1 = Per Transaksi
 
-    val snapshot = remember(sales, allSaleItems, returns, selectedPeriod, searchQuery) {
+    val referenceTimeMs = when (selectedPeriod) {
+        SalesReportPeriod.HARI_INI -> selectedDayMillis
+        SalesReportPeriod.BULAN_INI -> selectedMonthMillis
+        else -> System.currentTimeMillis()
+    }
+
+    val effectivePeriodLabel = remember(selectedPeriod, selectedDayMillis, selectedMonthMillis) {
+        when (selectedPeriod) {
+            SalesReportPeriod.HARI_INI -> "Harian (${ReportDateFilterUtils.formatDayDisplay(selectedDayMillis)})"
+            SalesReportPeriod.BULAN_INI -> "Bulanan (${ReportDateFilterUtils.formatMonthDisplay(selectedMonthMillis)})"
+            else -> selectedPeriod.label
+        }
+    }
+
+    val snapshot = remember(sales, allSaleItems, returns, selectedPeriod, searchQuery, referenceTimeMs) {
         SalesReportAggregator.build(
             sales = sales,
             saleItems = allSaleItems,
             period = selectedPeriod,
             query = searchQuery,
+            referenceTimeMs = referenceTimeMs,
             returns = returns
         )
     }
@@ -289,7 +309,8 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             period = selectedPeriod,
                             searchQuery = searchQuery,
                             snapshot = snapshot,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            periodLabelOverride = effectivePeriodLabel
                         )
                     },
                     modifier = Modifier
@@ -310,7 +331,8 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             period = selectedPeriod,
                             searchQuery = searchQuery,
                             snapshot = snapshot,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            periodLabelOverride = effectivePeriodLabel
                         )
                     },
                     modifier = Modifier
@@ -337,9 +359,28 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                         selected = selectedPeriod == period,
                         onClick = { selectedPeriod = period },
                         label = { Text(period.label) },
-                        shape = CircleShape
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("sales_period_${period.name.lowercase()}")
                     )
                 }
+            }
+        }
+
+        if (selectedPeriod == SalesReportPeriod.HARI_INI) {
+            item {
+                DayFilterBar(
+                    selectedDayMillis = selectedDayMillis,
+                    onSelectDayMillis = { selectedDayMillis = it },
+                    testTagPrefix = "sales_report_day_filter"
+                )
+            }
+        } else if (selectedPeriod == SalesReportPeriod.BULAN_INI) {
+            item {
+                MonthFilterBar(
+                    selectedMonthMillis = selectedMonthMillis,
+                    onSelectMonthMillis = { selectedMonthMillis = it },
+                    testTagPrefix = "sales_report_month_filter"
+                )
             }
         }
 

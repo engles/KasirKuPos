@@ -174,15 +174,17 @@ object ReportPdfHelper {
         period: SalesReportPeriod,
         searchQuery: String,
         snapshot: SalesReportSnapshot,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        periodLabelOverride: String? = null
     ): File {
         val metrics = buildSalesSummaryMetrics(snapshot = snapshot, showCostAndProfit = showCostAndProfit)
+        val effectivePeriodLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
         val subtitleParts = buildList {
-            add("Periode: ${period.label}")
+            add("Periode: $effectivePeriodLabel")
             if (searchQuery.isNotBlank()) add("Filter: \"${searchQuery.trim()}\"")
             add("Dicetak oleh: $operatorName")
         }
-        val safePeriod = period.name.lowercase()
+        val safePeriod = effectivePeriodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").lowercase()
         val outFile = File(context.cacheDir, "laporan_penjualan_${safePeriod}_${formatDayKey(System.currentTimeMillis())}.pdf")
 
         writePaginatedReportPdf(
@@ -314,9 +316,11 @@ object ReportPdfHelper {
         period: SalesReportPeriod,
         searchQuery: String,
         snapshot: SalesReportSnapshot,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        periodLabelOverride: String? = null
     ) {
         try {
+            val effectiveLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
             val pdfFile = generateSalesReportPdfFile(
                 context = context,
                 settings = settings,
@@ -324,12 +328,13 @@ object ReportPdfHelper {
                 period = period,
                 searchQuery = searchQuery,
                 snapshot = snapshot,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                periodLabelOverride = effectiveLabel
             )
             launchA4PdfPrintJob(
                 context = context,
                 pdfFile = pdfFile,
-                jobName = "Laporan_Penjualan_${period.label.replace(" ", "_")}"
+                jobName = "Laporan_Penjualan_${effectiveLabel.replace(Regex("[^A-Za-z0-9_-]"), "_")}"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -343,9 +348,11 @@ object ReportPdfHelper {
         period: SalesReportPeriod,
         searchQuery: String,
         snapshot: SalesReportSnapshot,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        periodLabelOverride: String? = null
     ) {
         try {
+            val effectiveLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
             val pdfFile = generateSalesReportPdfFile(
                 context = context,
                 settings = settings,
@@ -353,12 +360,13 @@ object ReportPdfHelper {
                 period = period,
                 searchQuery = searchQuery,
                 snapshot = snapshot,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                periodLabelOverride = effectiveLabel
             )
             sharePdfFile(
                 context = context,
                 pdfFile = pdfFile,
-                subject = "Laporan Penjualan (${period.label}) - ${settings.storeName}",
+                subject = "Laporan Penjualan ($effectiveLabel) - ${settings.storeName}",
                 chooserTitle = "Bagikan Laporan Penjualan PDF"
             )
         } catch (e: Exception) {

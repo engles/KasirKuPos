@@ -642,4 +642,92 @@ class ExampleUnitTest {
     assertEquals("PENGELUARAN_UMUM", categories[1].categoryKey)
     assertEquals(-35000L, categories[1].netAmount)
   }
+
+  @Test
+  fun reportDateFilters_handleDailyMonthlySelectionAndEmptyPeriodBalance() {
+    val dec23Noon = com.kasirkupos.ui.components.ReportDateFilterUtils.monthYearMillis(2026, 12)
+      .let { com.kasirkupos.ui.components.ReportDateFilterUtils.shiftDayMillis(it, 22) } // 2026-12-23 12:00
+    assertEquals("2026-12-23", com.kasirkupos.util.formatDayKey(dec23Noon))
+    assertEquals("2026-12", com.kasirkupos.util.formatMonthKey(dec23Noon))
+
+    val dec22Noon = com.kasirkupos.ui.components.ReportDateFilterUtils.shiftDayMillis(dec23Noon, -1)
+    assertEquals("2026-12-22", com.kasirkupos.util.formatDayKey(dec22Noon))
+
+    val novNoon = com.kasirkupos.ui.components.ReportDateFilterUtils.shiftMonthMillis(dec23Noon, -1)
+    assertEquals("2026-11", com.kasirkupos.util.formatMonthKey(novNoon))
+
+    // UTC midnight -> local noon preserves calendar day regardless of local timezone offset
+    val utcMidnight = com.kasirkupos.ui.components.ReportDateFilterUtils.localMillisToUtcMidnight(dec22Noon)
+    val roundTripped = com.kasirkupos.ui.components.ReportDateFilterUtils.utcMidnightToLocalNoon(utcMidnight)
+    assertEquals("2026-12-22", com.kasirkupos.util.formatDayKey(roundTripped))
+
+    // Verify SalesReportAggregator filters by selected day and selected month
+    val sales = listOf(
+      SaleEntity(
+        id = 1L, invoiceNo = "INV-NOV", queueNumber = "A-001", customerId = null,
+        customerName = "Umum", subtotal = 40000L, discountAmount = 0L, taxAmount = 0L,
+        total = 40000L, paidAmount = 40000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = novNoon
+      ),
+      SaleEntity(
+        id = 2L, invoiceNo = "INV-22", queueNumber = "A-002", customerId = null,
+        customerName = "Umum", subtotal = 25000L, discountAmount = 0L, taxAmount = 0L,
+        total = 25000L, paidAmount = 25000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = dec22Noon
+      ),
+      SaleEntity(
+        id = 3L, invoiceNo = "INV-23", queueNumber = "A-003", customerId = null,
+        customerName = "Umum", subtotal = 60000L, discountAmount = 0L, taxAmount = 0L,
+        total = 60000L, paidAmount = 60000L, changeAmount = 0L, paymentMethod = "TUNAI",
+        cashboxId = 1L, operatorName = "Kasir", timestamp = dec23Noon
+      )
+    )
+    val items = listOf(
+      SaleItemEntity(1L, 1L, 10L, "Teh", "1", 4, 0, 10000L, 6000L, 40000L),
+      SaleItemEntity(2L, 2L, 10L, "Teh", "1", 2, 0, 12500L, 7000L, 25000L),
+      SaleItemEntity(3L, 3L, 10L, "Teh", "1", 5, 0, 12000L, 7000L, 60000L)
+    )
+
+    val day22Sales = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = items,
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.HARI_INI,
+      query = "",
+      referenceTimeMs = dec22Noon
+    )
+    assertEquals(1, day22Sales.filteredSales.size)
+    assertEquals(25000L, day22Sales.totalRevenue)
+
+    val novSales = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = items,
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.BULAN_INI,
+      query = "",
+      referenceTimeMs = novNoon
+    )
+    assertEquals(1, novSales.filteredSales.size)
+    assertEquals(40000L, novSales.totalRevenue)
+
+    // Verify CashFlowPdfHelper empty past day subtracts subsequent-day movements from current balance
+    val cashbox = com.kasirkupos.data.local.CashboxEntity(id = 1L, name = "Kas", type = "TUNAI", balance = 160000L)
+    val flows = listOf(
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 1L, cashboxId = 1L, cashboxName = "Kas", type = "IN",
+        category = "PENJUALAN", amount = 60000L, description = "Penjualan 23 Des",
+        referenceNo = "INV-23", operatorName = "Kasir", timestamp = dec23Noon
+      )
+    )
+    val emptyDec22Ledger = com.kasirkupos.util.CashFlowPdfHelper.buildLedgerSnapshot(
+      allCashFlows = flows,
+      cashboxes = listOf(cashbox),
+      period = com.kasirkupos.util.CashFlowPeriod.HARI_INI,
+      filterType = "ALL",
+      filterBoxId = null,
+      referenceTimeMs = dec22Noon
+    )
+    assertEquals(0, emptyDec22Ledger.rows.size)
+    assertEquals(100000L, emptyDec22Ledger.openingBalance)
+    assertEquals(100000L, emptyDec22Ledger.closingBalance)
+    assertTrue(emptyDec22Ledger.periodDetailLabel.contains("Harian"))
+  }
 }
