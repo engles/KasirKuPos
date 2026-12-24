@@ -298,9 +298,10 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                FilledIconButton(
                     onClick = {
                         ReportPdfHelper.printSalesReportPdf(
                             context = context,
@@ -313,16 +314,15 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             periodLabelOverride = effectivePeriodLabel
                         )
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("sales_report_print_pdf_btn")
                 ) {
-                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Print Report PDF")
+                    Icon(Icons.Default.Print, contentDescription = "Print Laporan Penjualan PDF")
                 }
-                FilledTonalButton(
+                FilledTonalIconButton(
                     onClick = {
                         ReportPdfHelper.shareSalesReportPdf(
                             context = context,
@@ -335,14 +335,13 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             periodLabelOverride = effectivePeriodLabel
                         )
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("sales_report_share_pdf_btn")
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Bagikan PDF")
+                    Icon(Icons.Default.Share, contentDescription = "Bagikan PDF Laporan Penjualan")
                 }
             }
         }

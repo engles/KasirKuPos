@@ -838,4 +838,45 @@ class ExampleUnitTest {
     assertEquals(25, requests[0].qty)
     assertEquals(60000L, requests[0].buyPrice)
   }
+
+  @Test
+  fun monthlyAndAnnualPdfSummaryMetrics_respectsProfitVisibilityAndCalculations() {
+    val monthlyOwner = ReportPdfHelper.buildMonthlySummaryMetrics(
+      totalOmzet = 500000L,
+      totalBeli = 200000L,
+      monthExpenses = 50000L,
+      salesCount = 12,
+      totalCost = 300000L,
+      totalProfit = 200000L,
+      showCostAndProfit = true
+    )
+    assertEquals(7, monthlyOwner.size)
+    assertEquals("Rp 250.000", monthlyOwner.first { it.label == "Arus Bersih" }.value)
+    assertTrue(monthlyOwner.any { it.label == "Total Laba Penjualan" && it.value == "Rp 200.000" })
+
+    val monthlyKasir = ReportPdfHelper.buildMonthlySummaryMetrics(
+      totalOmzet = 500000L,
+      totalBeli = 200000L,
+      monthExpenses = 50000L,
+      salesCount = 12,
+      totalCost = 300000L,
+      totalProfit = 200000L,
+      showCostAndProfit = false
+    )
+    assertEquals(5, monthlyKasir.size)
+    assertFalse(monthlyKasir.any { it.label.contains("Laba") })
+
+    val annualOwner = ReportPdfHelper.buildAnnualSummaryMetrics(
+      yearKey = "2026",
+      totalOmzet = 12000000L,
+      totalBeli = 7000000L,
+      salesCount = 240,
+      totalCost = 6500000L,
+      totalProfit = 5500000L,
+      showCostAndProfit = true
+    )
+    assertEquals(6, annualOwner.size)
+    assertEquals("Rp 5.000.000", annualOwner.first { it.label == "Selisih Omzet - Beli" }.value)
+    assertEquals("240 Nota", annualOwner.first { it.label == "Jumlah Transaksi" }.value)
+  }
 }

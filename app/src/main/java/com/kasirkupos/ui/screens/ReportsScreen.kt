@@ -101,9 +101,10 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                FilledIconButton(
                     onClick = {
                         ReportPdfHelper.printDailyReportPdf(
                             context = context,
@@ -119,16 +120,15 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
                             showCostAndProfit = showCostAndProfit
                         )
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("daily_report_print_pdf_btn")
                 ) {
-                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Print Report PDF")
+                    Icon(Icons.Default.Print, contentDescription = "Print Laporan Harian PDF")
                 }
-                FilledTonalButton(
+                FilledTonalIconButton(
                     onClick = {
                         ReportPdfHelper.shareDailyReportPdf(
                             context = context,
@@ -144,14 +144,13 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
                             showCostAndProfit = showCostAndProfit
                         )
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("daily_report_share_pdf_btn")
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Bagikan PDF")
+                    Icon(Icons.Default.Share, contentDescription = "Bagikan PDF Laporan Harian")
                 }
             }
         }
@@ -196,13 +195,16 @@ fun LaporanHarianScreen(viewModel: PosViewModel) {
 
 @Composable
 fun LaporanBulananScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val returns by viewModel.returns.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
+    val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val monthKey = remember(selectedMonthMillis) { formatMonthKey(selectedMonthMillis) }
@@ -246,6 +248,64 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
                 onSelectMonthMillis = { selectedMonthMillis = it },
                 testTagPrefix = "monthly_report_month_filter"
             )
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledIconButton(
+                    onClick = {
+                        ReportPdfHelper.printMonthlyReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            monthKey = monthKey,
+                            monthLabel = monthLabel,
+                            monthSales = monthSales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            totalBeli = totalBeli,
+                            monthExpenses = monthExpenses,
+                            dailyBars = dailyBars,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("monthly_report_print_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = "Print Laporan Bulanan PDF")
+                }
+                FilledTonalIconButton(
+                    onClick = {
+                        ReportPdfHelper.shareMonthlyReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            monthKey = monthKey,
+                            monthLabel = monthLabel,
+                            monthSales = monthSales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            totalBeli = totalBeli,
+                            monthExpenses = monthExpenses,
+                            dailyBars = dailyBars,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("monthly_report_share_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Bagikan PDF Laporan Bulanan")
+                }
+            }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -294,12 +354,15 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
 
 @Composable
 fun LaporanTahunanScreen(viewModel: PosViewModel) {
+    val context = LocalContext.current
     val sales by viewModel.sales.collectAsStateWithLifecycle()
     val allSaleItems by viewModel.saleItems.collectAsStateWithLifecycle()
     val returns by viewModel.returns.collectAsStateWithLifecycle()
     val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
+    val operatorName = currentOperator?.name ?: "Kasir"
     var selectedYearMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val yearKey = remember(selectedYearMillis) { formatYearKey(selectedYearMillis) }
 
@@ -310,6 +373,8 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
         SalesReportAggregator.effectiveSaleItemsForReport(allSaleItems, returns).groupBy { it.saleId }
     }
     val yearPurchases = remember(purchases, yearKey) { purchases.filter { formatYearKey(it.timestamp) == yearKey } }
+    val totalOmzet = yearSales.sumOf { it.total }
+    val totalBeli = yearPurchases.sumOf { it.total }
 
     val monthlyBars = remember(yearSales) {
         val names = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
@@ -337,9 +402,63 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
             )
         }
         item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledIconButton(
+                    onClick = {
+                        ReportPdfHelper.printAnnualReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            yearKey = yearKey,
+                            yearSales = yearSales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            totalBeli = totalBeli,
+                            monthlyBars = monthlyBars,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("annual_report_print_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = "Print Laporan Tahunan PDF")
+                }
+                FilledTonalIconButton(
+                    onClick = {
+                        ReportPdfHelper.shareAnnualReportPdf(
+                            context = context,
+                            settings = settings,
+                            operatorName = operatorName,
+                            yearKey = yearKey,
+                            yearSales = yearSales,
+                            itemsBySale = itemsBySale,
+                            totalOmzet = totalOmzet,
+                            totalBeli = totalBeli,
+                            monthlyBars = monthlyBars,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("annual_report_share_pdf_btn")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Bagikan PDF Laporan Tahunan")
+                }
+            }
+        }
+        item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatSummaryCard("Omzet ($yearKey)", formatRupiah(yearSales.sumOf { it.total }), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
-                StatSummaryCard("Pembelian ($yearKey)", formatRupiah(yearPurchases.sumOf { it.total }), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                StatSummaryCard("Omzet ($yearKey)", formatRupiah(totalOmzet), Icons.Default.Assessment, SuccessGreen, Modifier.weight(1f))
+                StatSummaryCard("Pembelian ($yearKey)", formatRupiah(totalBeli), Icons.Default.LocalShipping, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
             }
         }
         item {

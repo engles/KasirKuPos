@@ -103,6 +103,71 @@ object ReportPdfHelper {
         }
     }
 
+    fun buildMonthlySummaryMetrics(
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthExpenses: Long,
+        salesCount: Int,
+        totalCost: Long,
+        totalProfit: Long,
+        showCostAndProfit: Boolean
+    ): List<SummaryMetric> = buildList {
+        add(SummaryMetric("Penjualan Bulan", formatRupiah(totalOmzet), MetricTone.POSITIVE))
+        add(SummaryMetric("Pembelian Stok", formatRupiah(totalBeli), MetricTone.PRIMARY))
+        add(SummaryMetric("Beban Operasional", formatRupiah(monthExpenses), MetricTone.NEGATIVE))
+        val netFlow = totalOmzet - totalBeli - monthExpenses
+        add(
+            SummaryMetric(
+                "Arus Bersih",
+                formatRupiah(netFlow),
+                if (netFlow >= 0L) MetricTone.POSITIVE else MetricTone.NEGATIVE
+            )
+        )
+        add(SummaryMetric("Jumlah Transaksi", "$salesCount Nota", MetricTone.PRIMARY))
+        if (showCostAndProfit) {
+            add(SummaryMetric("Total Harga Beli", formatRupiah(totalCost), MetricTone.NEUTRAL))
+            add(
+                SummaryMetric(
+                    "Total Laba Penjualan",
+                    formatRupiah(totalProfit),
+                    if (totalProfit >= 0L) MetricTone.POSITIVE else MetricTone.NEGATIVE
+                )
+            )
+        }
+    }
+
+    fun buildAnnualSummaryMetrics(
+        yearKey: String,
+        totalOmzet: Long,
+        totalBeli: Long,
+        salesCount: Int,
+        totalCost: Long,
+        totalProfit: Long,
+        showCostAndProfit: Boolean
+    ): List<SummaryMetric> = buildList {
+        add(SummaryMetric("Omzet ($yearKey)", formatRupiah(totalOmzet), MetricTone.POSITIVE))
+        add(SummaryMetric("Pembelian ($yearKey)", formatRupiah(totalBeli), MetricTone.PRIMARY))
+        add(SummaryMetric("Jumlah Transaksi", "$salesCount Nota", MetricTone.PRIMARY))
+        val diff = totalOmzet - totalBeli
+        add(
+            SummaryMetric(
+                "Selisih Omzet - Beli",
+                formatRupiah(diff),
+                if (diff >= 0L) MetricTone.POSITIVE else MetricTone.NEGATIVE
+            )
+        )
+        if (showCostAndProfit) {
+            add(SummaryMetric("Total Harga Beli", formatRupiah(totalCost), MetricTone.NEUTRAL))
+            add(
+                SummaryMetric(
+                    "Total Laba Penjualan",
+                    formatRupiah(totalProfit),
+                    if (totalProfit >= 0L) MetricTone.POSITIVE else MetricTone.NEGATIVE
+                )
+            )
+        }
+    }
+
     fun generateDailyReportPdfFile(
         context: Context,
         settings: StoreSettingsEntity,
@@ -226,6 +291,143 @@ object ReportPdfHelper {
                         index = idx + 1,
                         sale = sale,
                         items = items,
+                        showCostAndProfit = showCostAndProfit
+                    )
+                }
+            }
+        }
+        return outFile
+    }
+
+    private fun computeSalesCostAndProfit(
+        salesList: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>
+    ): Pair<Long, Long> {
+        val allItems = salesList.flatMap { itemsBySale[it.id].orEmpty() }
+        var totalCost = 0L
+        var totalSell = 0L
+        allItems.forEach { item ->
+            val net = (item.qty - item.returnedQty).coerceAtLeast(0)
+            totalCost += item.costPrice * net
+            totalSell += if (item.returnedQty <= 0) item.subtotal else item.unitPrice * net
+        }
+        return totalCost to (totalSell - totalCost)
+    }
+
+    fun generateMonthlyReportPdfFile(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        monthKey: String,
+        monthLabel: String,
+        monthSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthExpenses: Long,
+        dailyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ): File {
+        val (totalCost, totalProfit) = computeSalesCostAndProfit(monthSales, itemsBySale)
+        val metrics = buildMonthlySummaryMetrics(
+            totalOmzet = totalOmzet,
+            totalBeli = totalBeli,
+            monthExpenses = monthExpenses,
+            salesCount = monthSales.size,
+            totalCost = totalCost,
+            totalProfit = totalProfit,
+            showCostAndProfit = showCostAndProfit
+        )
+
+        val safeMonth = monthKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(context.cacheDir, "laporan_bulanan_${safeMonth}.pdf")
+
+        writePaginatedReportPdf(
+            outFile = outFile,
+            settings = settings,
+            reportTitle = "LAPORAN BULANAN",
+            reportSubtitle = "Periode: $monthLabel ($monthKey) • Dicetak oleh: $operatorName"
+        ) { composer ->
+            composer.drawSectionTitle("Ringkasan Keuangan ($monthLabel)")
+            composer.drawMetricsGrid(metrics)
+
+            composer.drawSectionTitle("Rekap Omzet Harian ($monthLabel)")
+            if (dailyBars.isEmpty()) {
+                composer.drawMutedParagraph("Belum ada data omzet harian pada $monthLabel.")
+            } else {
+                composer.drawPeriodBreakdownTable(
+                    periodHeader = "Tanggal",
+                    rows = dailyBars.map { (day, amt) -> "Tanggal $day" to amt }
+                )
+            }
+
+            composer.drawSectionTitle("Riwayat Transaksi ($monthLabel • ${monthSales.size} Nota)")
+            if (monthSales.isEmpty()) {
+                composer.drawMutedParagraph("Belum ada transaksi penjualan pada bulan $monthLabel.")
+            } else {
+                monthSales.forEachIndexed { idx, sale ->
+                    composer.drawSaleDetailBlock(
+                        index = idx + 1,
+                        sale = sale,
+                        items = itemsBySale[sale.id].orEmpty(),
+                        showCostAndProfit = showCostAndProfit
+                    )
+                }
+            }
+        }
+        return outFile
+    }
+
+    fun generateAnnualReportPdfFile(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        yearKey: String,
+        yearSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthlyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ): File {
+        val (totalCost, totalProfit) = computeSalesCostAndProfit(yearSales, itemsBySale)
+        val metrics = buildAnnualSummaryMetrics(
+            yearKey = yearKey,
+            totalOmzet = totalOmzet,
+            totalBeli = totalBeli,
+            salesCount = yearSales.size,
+            totalCost = totalCost,
+            totalProfit = totalProfit,
+            showCostAndProfit = showCostAndProfit
+        )
+
+        val safeYear = yearKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(context.cacheDir, "laporan_tahunan_${safeYear}.pdf")
+
+        writePaginatedReportPdf(
+            outFile = outFile,
+            settings = settings,
+            reportTitle = "LAPORAN TAHUNAN",
+            reportSubtitle = "Tahun: $yearKey • Dicetak oleh: $operatorName"
+        ) { composer ->
+            composer.drawSectionTitle("Ringkasan Keuangan Tahun $yearKey")
+            composer.drawMetricsGrid(metrics)
+
+            composer.drawSectionTitle("Performa Penjualan 12 Bulan ($yearKey)")
+            composer.drawPeriodBreakdownTable(
+                periodHeader = "Bulan",
+                rows = monthlyBars.map { (m, amt) -> "$m $yearKey" to amt }
+            )
+
+            composer.drawSectionTitle("Riwayat Transaksi Tahun $yearKey (${yearSales.size} Nota)")
+            if (yearSales.isEmpty()) {
+                composer.drawMutedParagraph("Belum ada transaksi penjualan pada tahun $yearKey.")
+            } else {
+                yearSales.forEachIndexed { idx, sale ->
+                    composer.drawSaleDetailBlock(
+                        index = idx + 1,
+                        sale = sale,
+                        items = itemsBySale[sale.id].orEmpty(),
                         showCostAndProfit = showCostAndProfit
                     )
                 }
@@ -368,6 +570,156 @@ object ReportPdfHelper {
                 pdfFile = pdfFile,
                 subject = "Laporan Penjualan ($effectiveLabel) - ${settings.storeName}",
                 chooserTitle = "Bagikan Laporan Penjualan PDF"
+            )
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal membuat PDF laporan: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun printMonthlyReportPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        monthKey: String,
+        monthLabel: String,
+        monthSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthExpenses: Long,
+        dailyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ) {
+        try {
+            val pdfFile = generateMonthlyReportPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                monthKey = monthKey,
+                monthLabel = monthLabel,
+                monthSales = monthSales,
+                itemsBySale = itemsBySale,
+                totalOmzet = totalOmzet,
+                totalBeli = totalBeli,
+                monthExpenses = monthExpenses,
+                dailyBars = dailyBars,
+                showCostAndProfit = showCostAndProfit
+            )
+            launchA4PdfPrintJob(
+                context = context,
+                pdfFile = pdfFile,
+                jobName = "Laporan_Bulanan_${monthKey}"
+            )
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareMonthlyReportPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        monthKey: String,
+        monthLabel: String,
+        monthSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthExpenses: Long,
+        dailyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ) {
+        try {
+            val pdfFile = generateMonthlyReportPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                monthKey = monthKey,
+                monthLabel = monthLabel,
+                monthSales = monthSales,
+                itemsBySale = itemsBySale,
+                totalOmzet = totalOmzet,
+                totalBeli = totalBeli,
+                monthExpenses = monthExpenses,
+                dailyBars = dailyBars,
+                showCostAndProfit = showCostAndProfit
+            )
+            sharePdfFile(
+                context = context,
+                pdfFile = pdfFile,
+                subject = "Laporan Bulanan $monthLabel - ${settings.storeName}",
+                chooserTitle = "Bagikan Laporan Bulanan PDF"
+            )
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal membuat PDF laporan: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun printAnnualReportPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        yearKey: String,
+        yearSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthlyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ) {
+        try {
+            val pdfFile = generateAnnualReportPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                yearKey = yearKey,
+                yearSales = yearSales,
+                itemsBySale = itemsBySale,
+                totalOmzet = totalOmzet,
+                totalBeli = totalBeli,
+                monthlyBars = monthlyBars,
+                showCostAndProfit = showCostAndProfit
+            )
+            launchA4PdfPrintJob(
+                context = context,
+                pdfFile = pdfFile,
+                jobName = "Laporan_Tahunan_${yearKey}"
+            )
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareAnnualReportPdf(
+        context: Context,
+        settings: StoreSettingsEntity,
+        operatorName: String,
+        yearKey: String,
+        yearSales: List<SaleEntity>,
+        itemsBySale: Map<Long, List<SaleItemEntity>>,
+        totalOmzet: Long,
+        totalBeli: Long,
+        monthlyBars: List<Pair<String, Long>>,
+        showCostAndProfit: Boolean
+    ) {
+        try {
+            val pdfFile = generateAnnualReportPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                yearKey = yearKey,
+                yearSales = yearSales,
+                itemsBySale = itemsBySale,
+                totalOmzet = totalOmzet,
+                totalBeli = totalBeli,
+                monthlyBars = monthlyBars,
+                showCostAndProfit = showCostAndProfit
+            )
+            sharePdfFile(
+                context = context,
+                pdfFile = pdfFile,
+                subject = "Laporan Tahunan $yearKey - ${settings.storeName}",
+                chooserTitle = "Bagikan Laporan Tahunan PDF"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal membuat PDF laporan: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -719,6 +1071,38 @@ object ReportPdfHelper {
                 y += cardH + 6f
             }
             y += 4f
+        }
+
+        fun drawPeriodBreakdownTable(
+            periodHeader: String,
+            rows: List<Pair<String, Long>>
+        ) {
+            val drawHeader = {
+                ensureSpace(22f)
+                val c = canvas
+                if (c != null) {
+                    c.drawRect(MARGIN_X, y, PAGE_WIDTH_PT - MARGIN_X, y + 18f, headerBarPaint)
+                    c.drawText("No", MARGIN_X + 6f, y + 12f, tableHeaderTextPaint)
+                    c.drawText(periodHeader, MARGIN_X + 34f, y + 12f, tableHeaderTextPaint)
+                    drawRightAlignedText(c, "Total Omzet", PAGE_WIDTH_PT - MARGIN_X - 6f, y + 12f, tableHeaderTextPaint)
+                    y += 18f
+                }
+            }
+            drawHeader()
+            rows.forEachIndexed { idx, (label, amount) ->
+                val rowH = 18f
+                ensureSpace(rowH) { drawHeader() }
+                val c = canvas ?: return@forEachIndexed
+                if (idx % 2 == 1) {
+                    c.drawRect(MARGIN_X, y, PAGE_WIDTH_PT - MARGIN_X, y + rowH, zebraRowPaint)
+                }
+                c.drawText("${idx + 1}.", MARGIN_X + 6f, y + 12f, bodyPaint)
+                c.drawText(label, MARGIN_X + 34f, y + 12f, bodyBoldPaint)
+                drawRightAlignedText(c, formatRupiah(amount), PAGE_WIDTH_PT - MARGIN_X - 6f, y + 12f, monoBoldPaint)
+                y += rowH
+                c.drawLine(MARGIN_X, y, PAGE_WIDTH_PT - MARGIN_X, y, dividerPaint)
+            }
+            y += 8f
         }
 
         fun drawTopSellingTable(
