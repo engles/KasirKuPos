@@ -1,5 +1,6 @@
 package com.kasirkupos.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -131,6 +132,7 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
     var isGeneratingPdf by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
+    var showFilterPanel by remember { mutableStateOf(false) }
 
     val referenceTimeMs = when (selectedPeriod) {
         CashFlowPeriod.HARI_INI -> selectedDayMillis
@@ -154,6 +156,17 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
         CashFlowReportAggregator.summarizeByCategory(snapshot.rows)
     }
 
+    val hasActiveExtraFilter = searchQuery.isNotBlank() || filterType != "ALL" || filterBoxId != null
+    val activeScopeSubtitle = remember(snapshot, filterType, searchQuery) {
+        buildList {
+            add(snapshot.periodDetailLabel.ifBlank { snapshot.period.label })
+            add(snapshot.cashboxLabel)
+            if (filterType == "IN") add("Debet")
+            else if (filterType == "OUT") add("Kredit")
+            if (searchQuery.isNotBlank()) add("Cari: \"${searchQuery.trim()}\"")
+        }.joinToString(" • ")
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -161,17 +174,17 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     ) {
         SectionHeader(
             title = "Laporan Arus Kas & Jurnal",
-            subtitle = "Buku Kas Umum kronologis: Debet, Kredit & saldo berjalan"
+            subtitle = activeScopeSubtitle
         )
         Spacer(Modifier.height(8.dp))
 
-        // Action bar: Preview PDF, Print PDF, Share PDF
+        // Action bar: Icon-only Preview PDF, Print PDF, Share PDF, and Filter (Search)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
+            FilledIconButton(
                 onClick = {
                     showPdfPreview = true
                     isGeneratingPdf = true
@@ -192,16 +205,15 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                             .onFailure { pdfError = it.message ?: "Gagal membuat file PDF arus kas" }
                     }
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
                     .testTag("jurnal_preview_pdf_btn")
             ) {
-                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Preview PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Default.PictureAsPdf, contentDescription = "Preview PDF")
             }
-            FilledTonalButton(
+            FilledTonalIconButton(
                 onClick = {
                     CashFlowPdfHelper.printCashFlowPdf(
                         context = context,
@@ -210,14 +222,13 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                         snapshot = snapshot
                     )
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
                     .testTag("jurnal_print_pdf_btn")
             ) {
-                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Print PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Default.Print, contentDescription = "Print PDF")
             }
             FilledTonalIconButton(
                 onClick = {
@@ -228,111 +239,144 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                         snapshot = snapshot
                     )
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .size(48.dp)
+                    .weight(1f)
+                    .height(48.dp)
                     .testTag("jurnal_share_pdf_btn")
             ) {
                 Icon(Icons.Default.Share, contentDescription = "Bagikan PDF Laporan Arus Kas")
             }
+            val filterBtnActive = showFilterPanel || hasActiveExtraFilter
+            FilledTonalIconButton(
+                onClick = { showFilterPanel = !showFilterPanel },
+                shape = RoundedCornerShape(12.dp),
+                colors = if (filterBtnActive) {
+                    IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    IconButtonDefaults.filledTonalIconButtonColors()
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("jurnal_filter_toggle_btn")
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Filter & Pencarian")
+            }
         }
         Spacer(Modifier.height(8.dp))
 
-        // Search box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Cari keterangan, kategori, akun, ref, kasir...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = { searchQuery = "" },
-                        modifier = Modifier.testTag("jurnal_search_clear_btn")
+        AnimatedVisibility(visible = showFilterPanel) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("jurnal_filter_panel")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Cari keterangan, kategori, akun, ref, kasir...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("jurnal_search_clear_btn")
+                                ) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("jurnal_search_input")
+                    )
+
+                    // Period filters
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                        CashFlowPeriod.entries.forEach { period ->
+                            FilterChip(
+                                selected = selectedPeriod == period,
+                                onClick = { selectedPeriod = period },
+                                label = { Text(period.label) },
+                                modifier = Modifier.testTag("jurnal_period_${period.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (selectedPeriod == CashFlowPeriod.HARI_INI) {
+                        DayFilterBar(
+                            selectedDayMillis = selectedDayMillis,
+                            onSelectDayMillis = { selectedDayMillis = it },
+                            testTagPrefix = "jurnal_day_filter"
+                        )
+                    } else if (selectedPeriod == CashFlowPeriod.BULAN_INI) {
+                        MonthFilterBar(
+                            selectedMonthMillis = selectedMonthMillis,
+                            onSelectMonthMillis = { selectedMonthMillis = it },
+                            testTagPrefix = "jurnal_month_filter"
+                        )
+                    }
+
+                    // Type & cashbox filters
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = filterType == "ALL",
+                            onClick = { filterType = "ALL" },
+                            label = { Text("Semua") },
+                            modifier = Modifier.testTag("jurnal_type_all")
+                        )
+                        FilterChip(
+                            selected = filterType == "IN",
+                            onClick = { filterType = "IN" },
+                            label = { Text("Debet (Masuk)") },
+                            modifier = Modifier.testTag("jurnal_type_in")
+                        )
+                        FilterChip(
+                            selected = filterType == "OUT",
+                            onClick = { filterType = "OUT" },
+                            label = { Text("Kredit (Keluar)") },
+                            modifier = Modifier.testTag("jurnal_type_out")
+                        )
+                        FilterChip(
+                            selected = filterBoxId == null,
+                            onClick = { filterBoxId = null },
+                            label = { Text("Semua Kas") },
+                            modifier = Modifier.testTag("jurnal_box_all")
+                        )
+                        cashboxes.forEach { box ->
+                            FilterChip(
+                                selected = filterBoxId == box.id,
+                                onClick = { filterBoxId = if (filterBoxId == box.id) null else box.id },
+                                label = { Text(box.name) },
+                                modifier = Modifier.testTag("jurnal_box_${box.id}")
+                            )
+                        }
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("jurnal_search_input")
-        )
-        Spacer(Modifier.height(6.dp))
-
-        // Period filters
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CashFlowPeriod.entries.forEach { period ->
-                FilterChip(
-                    selected = selectedPeriod == period,
-                    onClick = { selectedPeriod = period },
-                    label = { Text(period.label) },
-                    modifier = Modifier.testTag("jurnal_period_${period.name.lowercase()}")
-                )
             }
         }
-
-        if (selectedPeriod == CashFlowPeriod.HARI_INI) {
-            Spacer(Modifier.height(4.dp))
-            DayFilterBar(
-                selectedDayMillis = selectedDayMillis,
-                onSelectDayMillis = { selectedDayMillis = it },
-                testTagPrefix = "jurnal_day_filter"
-            )
-            Spacer(Modifier.height(4.dp))
-        } else if (selectedPeriod == CashFlowPeriod.BULAN_INI) {
-            Spacer(Modifier.height(4.dp))
-            MonthFilterBar(
-                selectedMonthMillis = selectedMonthMillis,
-                onSelectMonthMillis = { selectedMonthMillis = it },
-                testTagPrefix = "jurnal_month_filter"
-            )
-            Spacer(Modifier.height(4.dp))
-        }
-
-        // Type & cashbox filters
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = filterType == "ALL",
-                onClick = { filterType = "ALL" },
-                label = { Text("Semua") },
-                modifier = Modifier.testTag("jurnal_type_all")
-            )
-            FilterChip(
-                selected = filterType == "IN",
-                onClick = { filterType = "IN" },
-                label = { Text("Debet (Masuk)") },
-                modifier = Modifier.testTag("jurnal_type_in")
-            )
-            FilterChip(
-                selected = filterType == "OUT",
-                onClick = { filterType = "OUT" },
-                label = { Text("Kredit (Keluar)") },
-                modifier = Modifier.testTag("jurnal_type_out")
-            )
-            FilterChip(
-                selected = filterBoxId == null,
-                onClick = { filterBoxId = null },
-                label = { Text("Semua Kas") },
-                modifier = Modifier.testTag("jurnal_box_all")
-            )
-            cashboxes.forEach { box ->
-                FilterChip(
-                    selected = filterBoxId == box.id,
-                    onClick = { filterBoxId = if (filterBoxId == box.id) null else box.id },
-                    label = { Text(box.name) },
-                    modifier = Modifier.testTag("jurnal_box_${box.id}")
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
 
         // 2x2 Accounting KPI Summary Grid
         AccountingSummaryGrid(snapshot = snapshot)
