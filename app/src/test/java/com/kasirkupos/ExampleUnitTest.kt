@@ -803,4 +803,39 @@ class ExampleUnitTest {
     assertEquals(-3, snap2025Adjust.netChange)
     assertEquals(10, snap2025Adjust.rows[0].stockBefore)
   }
+
+  @Test
+  fun purchaseCartHelpers_allowZeroStockUpdatePriceAndBuildRequests() {
+    val zeroStockProduct = com.kasirkupos.data.local.ProductEntity(
+      id = 10L, barcode = "899100", sku = "SKU-10", name = "Beras Premium 5kg",
+      categoryId = 1L, buyPrice = 62000L, sellPrice = 70000L, stock = 0, unit = "Sak"
+    )
+    val inStockProduct = com.kasirkupos.data.local.ProductEntity(
+      id = 11L, barcode = "899101", sku = "SKU-11", name = "Minyak Goreng 1L",
+      categoryId = 1L, buyPrice = 15000L, sellPrice = 18000L, stock = 5, unit = "Pouch"
+    )
+
+    var cart = PosViewModel.addProductToPurchaseCart(emptyList(), zeroStockProduct)
+    cart = PosViewModel.addProductToPurchaseCart(cart, zeroStockProduct)
+    cart = PosViewModel.addProductToPurchaseCart(cart, inStockProduct)
+    assertEquals(2, cart.size)
+    assertEquals(2, cart[0].qty)
+    assertEquals(62000L, cart[0].unitPrice)
+
+    // Update qty beyond current stock and override buyPrice
+    cart = PosViewModel.updatePurchaseCartLine(cart, productId = 10L, newQty = 25, newBuyPrice = 60000L)
+    assertEquals(25, cart[0].qty)
+    assertEquals(60000L, cart[0].unitPrice)
+    assertEquals(1500000L, cart[0].subtotal)
+
+    // Removing item with qty = 0
+    cart = PosViewModel.updatePurchaseCartLine(cart, productId = 11L, newQty = 0)
+    assertEquals(1, cart.size)
+
+    val requests = PosViewModel.buildPurchaseLineRequests(cart)
+    assertEquals(1, requests.size)
+    assertEquals(10L, requests[0].product.id)
+    assertEquals(25, requests[0].qty)
+    assertEquals(60000L, requests[0].buyPrice)
+  }
 }

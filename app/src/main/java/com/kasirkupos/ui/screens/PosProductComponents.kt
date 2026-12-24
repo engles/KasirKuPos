@@ -45,10 +45,13 @@ internal fun PosProductGridCard(
     unitPrice: Long,
     inCartQty: Int,
     compact: Boolean,
+    allowZeroStock: Boolean = false,
+    secondaryPriceLabel: String? = null,
     onAdd: () -> Unit,
     onBadgeClick: () -> Unit
 ) {
     val isOutOfStock = product.stock <= 0
+    val isAddBlocked = isOutOfStock && !allowZeroStock
     val stockColor = when {
         isOutOfStock -> DangerRed
         product.stock <= product.minStock -> WarningAmber
@@ -61,7 +64,7 @@ internal fun PosProductGridCard(
     }
 
     Card(
-        onClick = { if (!isOutOfStock) onAdd() },
+        onClick = { if (!isAddBlocked) onAdd() },
         shape = RoundedCornerShape(16.dp),
         border = borderStroke,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -170,7 +173,7 @@ internal fun PosProductGridCard(
                     )
                     if (!compact) {
                         Text(
-                            text = "Modal: ${formatRupiah(product.buyPrice)}",
+                            text = secondaryPriceLabel ?: "Modal: ${formatRupiah(product.buyPrice)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -181,12 +184,12 @@ internal fun PosProductGridCard(
 
                 IconButton(
                     onClick = onAdd,
-                    enabled = !isOutOfStock,
+                    enabled = !isAddBlocked,
                     modifier = Modifier.testTag("pos_add_btn_${product.id}")
                 ) {
                     Surface(
-                        color = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = if (isAddBlocked) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isAddBlocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
                         shape = CircleShape,
                         modifier = Modifier.size(38.dp)
                     ) {
@@ -211,11 +214,14 @@ internal fun PosProductListRow(
     unitPrice: Long,
     inCartQty: Int,
     compact: Boolean,
+    allowZeroStock: Boolean = false,
+    secondaryPriceLabel: String? = null,
     onAdd: () -> Unit,
     onDecrease: () -> Unit,
     onEditQty: () -> Unit
 ) {
     val isOutOfStock = product.stock <= 0
+    val isAddBlocked = isOutOfStock && !allowZeroStock
     val stockColor = when {
         isOutOfStock -> DangerRed
         product.stock <= product.minStock -> WarningAmber
@@ -229,7 +235,7 @@ internal fun PosProductListRow(
     }
 
     Card(
-        onClick = { if (!isOutOfStock) onAdd() },
+        onClick = { if (!isAddBlocked) onAdd() },
         shape = RoundedCornerShape(14.dp),
         border = borderStroke,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -289,7 +295,7 @@ internal fun PosProductListRow(
                     )
                     if (!compact) {
                         Text(
-                            text = "Modal: ${formatRupiah(product.buyPrice)}",
+                            text = secondaryPriceLabel ?: "Modal: ${formatRupiah(product.buyPrice)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -329,7 +335,7 @@ internal fun PosProductListRow(
                     }
                     IconButton(
                         onClick = onAdd,
-                        enabled = !isOutOfStock
+                        enabled = !isAddBlocked
                     ) {
                         Icon(
                             Icons.Default.AddCircle,
@@ -342,12 +348,12 @@ internal fun PosProductListRow(
             } else {
                 IconButton(
                     onClick = onAdd,
-                    enabled = !isOutOfStock,
+                    enabled = !isAddBlocked,
                     modifier = Modifier.testTag("pos_add_btn_${product.id}")
                 ) {
                     Surface(
-                        color = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = if (isAddBlocked) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (isAddBlocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
                         shape = CircleShape,
                         modifier = Modifier.size(38.dp)
                     ) {

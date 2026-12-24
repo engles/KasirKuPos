@@ -89,6 +89,9 @@ internal fun ProductPickerDialog(
     cart: List<CartItemUi>,
     posLayoutMode: String = "GRID",
     compactMode: Boolean = false,
+    allowZeroStock: Boolean = false,
+    title: String = "Pilih Produk",
+    secondaryPriceLabelProvider: ((ProductEntity) -> String)? = null,
     resolvePrice: (ProductEntity) -> Long,
     onAddProduct: (ProductEntity) -> Unit,
     onDecreaseProduct: (ProductEntity) -> Unit = {},
@@ -139,7 +142,7 @@ internal fun ProductPickerDialog(
                         Icon(Icons.Default.AddShoppingCart, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Pilih Produk",
+                            title,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
@@ -237,6 +240,8 @@ internal fun ProductPickerDialog(
                                         unitPrice = price,
                                         inCartQty = inCartQty,
                                         compact = compactMode,
+                                        allowZeroStock = allowZeroStock,
+                                        secondaryPriceLabel = secondaryPriceLabelProvider?.invoke(product),
                                         onAdd = { onAddProduct(product) },
                                         onBadgeClick = {
                                             cart.firstOrNull { it.product.id == product.id }?.let(onEditCartItemQty)
@@ -262,6 +267,8 @@ internal fun ProductPickerDialog(
                                         unitPrice = price,
                                         inCartQty = inCartQty,
                                         compact = compactMode,
+                                        allowZeroStock = allowZeroStock,
+                                        secondaryPriceLabel = secondaryPriceLabelProvider?.invoke(product),
                                         onAdd = { onAddProduct(product) },
                                         onDecrease = { onDecreaseProduct(product) },
                                         onEditQty = {
@@ -620,6 +627,9 @@ internal fun CartReviewDialog(
     operatorName: String,
     customerName: String,
     compact: Boolean,
+    titlePrefix: String = "Keranjang Belanja",
+    partnerLabel: String = "Pelanggan",
+    checkoutButtonLabel: String = "Lanjut Bayar",
     onDecrease: (Long, Int) -> Unit,
     onIncrease: (Long, Int) -> Unit,
     onRemove: (Long) -> Unit,
@@ -655,7 +665,7 @@ internal fun CartReviewDialog(
                         Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Keranjang Belanja ($totalItems item)",
+                            "$titlePrefix ($totalItems item)",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
@@ -703,7 +713,7 @@ internal fun CartReviewDialog(
                                     }
                                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
                                     ReceiptPaperRow("Kasir", operatorName)
-                                    ReceiptPaperRow("Pelanggan", customerName)
+                                    ReceiptPaperRow(partnerLabel, customerName)
                                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = ReceiptPaperDivider)
                                 }
                             }
@@ -818,7 +828,7 @@ internal fun CartReviewDialog(
                     ) {
                         Icon(Icons.Default.Payments, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Lanjut Bayar (${formatRupiah(subtotal)})")
+                        Text("$checkoutButtonLabel (${formatRupiah(subtotal)})")
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

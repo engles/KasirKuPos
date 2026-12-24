@@ -133,6 +133,13 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val _manualDiscount = MutableStateFlow(0L)
     val manualDiscount: StateFlow<Long> = _manualDiscount.asStateFlow()
 
+    // Purchase POS Cart State
+    private val _purchaseCart = MutableStateFlow<List<CartItemUi>>(emptyList())
+    val purchaseCart: StateFlow<List<CartItemUi>> = _purchaseCart.asStateFlow()
+
+    private val _selectedSupplierId = MutableStateFlow<Long?>(null)
+    val selectedSupplierId: StateFlow<Long?> = _selectedSupplierId.asStateFlow()
+
     private val _receiptPreview = MutableStateFlow<ReceiptPreviewState?>(null)
     val receiptPreview: StateFlow<ReceiptPreviewState?> = _receiptPreview.asStateFlow()
 
@@ -622,6 +629,63 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.logoutOperator()
             emitMessage("Berhasil logout")
+        }
+    }
+
+    fun selectSupplier(supplier: SupplierEntity?) {
+        _selectedSupplierId.value = supplier?.id
+    }
+
+    fun addToPurchaseCart(product: ProductEntity) {
+        _purchaseCart.update { current -> addProductToPurchaseCart(current, product) }
+    }
+
+    fun updatePurchaseCartQty(productId: Long, newQty: Int) {
+        _purchaseCart.update { current ->
+            updatePurchaseCartLine(current, productId = productId, newQty = newQty)
+        }
+    }
+
+    fun updatePurchaseCartItem(productId: Long, newQty: Int, newBuyPrice: Long) {
+        _purchaseCart.update { current ->
+            updatePurchaseCartLine(current, productId = productId, newQty = newQty, newBuyPrice = newBuyPrice)
+        }
+    }
+
+    fun clearPurchaseCart() {
+        _purchaseCart.value = emptyList()
+    }
+
+    fun scanBarcodeForPurchase(code: String) {
+        viewModelScope.launch {
+            val found = repo.findProductByBarcode(code)
+            if (found != null) {
+                addToPurchaseCart(found)
+                emitMessage("Ditambahkan ke pembelian: ${found.name}")
+            } else {
+                emitMessage("Barcode '$code' tidak ditemukan di Data Produk")
+            }
+        }
+    }
+
+    fun checkoutPurchase(
+        paymentMethod: String,
+        cashboxId: Long,
+        paidAmount: Long,
+        notes: String
+    ) {
+        val currentCart = _purchaseCart.value
+        val lines = buildPurchaseLineRequests(currentCart)
+        if (lines.isEmpty()) {
+            emitMessage("Daftar pembelian masih kosong")
+            return
+        }
+        val supplier = suppliers.value.firstOrNull { it.id == _selectedSupplierId.value }
+        viewModelScope.launch {
+            val opName = currentOperator.value?.name ?: "Admin"
+            val p = repo.processPurchase(lines, supplier, paymentMethod, cashboxId, paidAmount, opName, notes)
+            clearPurchaseCart()
+            emitMessage("Pembelian ${p.invoiceNo} tersimpan")
         }
     }
 
@@ -1885,5 +1949,53 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
         fun canRoleViewProfit(role: String?): Boolean =
             !role.equals("KASIR", ignoreCase = true)
+
+        fun addProductToPurchaseCart(
+            current: List<CartItemUi>,
+            product: ProductEntity
+        ): List<CartItemUi> {
+            val existing = current.firstOrNull { it.product.id == product.id }
+            return if (existing != null) {
+                current.map {
+                    if (it.product.id == product.id) it.copy(qty = it.qty + 1) else it
+                }
+            } else {
+                current + CartItemUi(
+                    product = product,
+                    qty = 1,
+                    unitPrice = product.buyPrice.coerceAtLeast(0L)
+                )
+            }
+        }
+
+        fun updatePurchaseCartLine(
+            current: List<CartItemUi>,
+            productId: Long,
+            newQty: Int,
+            newBuyPrice: Long? = null
+        ): List<CartItemUi> {
+            if (newQty <= 0) {
+                return current.filterNot { it.product.id == productId }
+            }
+            return current.map { item ->
+                if (item.product.id == productId) {
+                    item.copy(
+                        qty = newQty,
+                        unitPrice = (newBuyPrice ?: item.unitPrice).coerceAtLeast(0L)
+                    )
+                } else {
+                    item
+                }
+            }
+        }
+
+        fun buildPurchaseLineRequests(cart: List<CartItemUi>): List<PurchaseLineRequest> =
+            cart.filter { it.qty > 0 }.map {
+                PurchaseLineRequest(
+                    product = it.product,
+                    qty = it.qty,
+                    buyPrice = it.unitPrice.coerceAtLeast(0L)
+                )
+            }
     }
 }
