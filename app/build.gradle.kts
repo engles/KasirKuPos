@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.alfan.kasirku.posmka"
+    applicationId = "com.ejsoft.kasirku.posmka"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
