@@ -178,6 +178,8 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
         )
         Spacer(Modifier.height(8.dp))
 
+        val isCategoryTab = selectedTab == 1
+
         // Action bar: Icon-only Preview PDF, Print PDF, Share PDF, and Filter (Search)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -189,6 +191,7 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                     showPdfPreview = true
                     isGeneratingPdf = true
                     pdfError = null
+                    val categoryMode = isCategoryTab
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
@@ -196,7 +199,8 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                                     context = context,
                                     settings = settings,
                                     operatorName = operatorName,
-                                    snapshot = snapshot
+                                    snapshot = snapshot,
+                                    summaryByCategory = categoryMode
                                 )
                             }
                         }
@@ -219,7 +223,8 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                         context = context,
                         settings = settings,
                         operatorName = operatorName,
-                        snapshot = snapshot
+                        snapshot = snapshot,
+                        summaryByCategory = isCategoryTab
                     )
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -236,7 +241,8 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                         context = context,
                         settings = settings,
                         operatorName = operatorName,
-                        snapshot = snapshot
+                        snapshot = snapshot,
+                        summaryByCategory = isCategoryTab
                     )
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -415,9 +421,13 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     }
 
     if (showPdfPreview) {
+        val isCategoryMode = selectedTab == 1
+        val modeSubtitle = if (isCategoryMode) " • Per Kategori" else ""
+        val modeJobSuffix = if (isCategoryMode) "_Per_Kategori" else ""
+        val modeSubjectSuffix = if (isCategoryMode) " - Per Kategori" else ""
         PdfPreviewDialog(
-            title = "Laporan Arus Kas & Jurnal",
-            subtitle = "${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }} • ${snapshot.cashboxLabel}",
+            title = if (isCategoryMode) "Arus Kas & Jurnal (Per Kategori)" else "Laporan Arus Kas & Jurnal",
+            subtitle = "${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }} • ${snapshot.cashboxLabel}$modeSubtitle",
             pdfFile = previewPdfFile,
             isGenerating = isGeneratingPdf,
             errorMessage = pdfError,
@@ -426,14 +436,14 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                 ReportPdfHelper.launchA4PdfPrintJob(
                     context = context,
                     pdfFile = file,
-                    jobName = "Laporan_Arus_Kas_${snapshot.period.name}"
+                    jobName = "Laporan_Arus_Kas_${snapshot.period.name}$modeJobSuffix"
                 )
             },
             onShare = { file ->
                 ReportPdfHelper.sharePdfFile(
                     context = context,
                     pdfFile = file,
-                    subject = "Laporan Arus Kas (${snapshot.period.label}) - ${settings.storeName}",
+                    subject = "Laporan Arus Kas (${snapshot.period.label}$modeSubjectSuffix) - ${settings.storeName}",
                     chooserTitle = "Bagikan Laporan Arus Kas PDF"
                 )
             }

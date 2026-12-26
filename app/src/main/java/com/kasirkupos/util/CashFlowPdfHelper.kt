@@ -34,6 +34,16 @@ data class CashFlowLedgerRow(
     val runningBalance: Long
 )
 
+data class CashFlowCategoryLedgerRow(
+    val no: Int,
+    val categoryKey: String,
+    val categoryLabel: String,
+    val transactionCount: Int,
+    val totalDebit: Long,
+    val totalCredit: Long,
+    val netAmount: Long
+)
+
 data class CashFlowLedgerSnapshot(
     val period: CashFlowPeriod,
     val filterType: String,
@@ -205,17 +215,38 @@ object CashFlowPdfHelper {
         )
     }
 
+    fun buildCategorySummaryRows(rows: List<CashFlowLedgerRow>): List<CashFlowCategoryLedgerRow> {
+        return rows.groupBy { it.entry.category.ifBlank { "LAINNYA" } }
+            .map { (key, grouped) ->
+                val debitSum = grouped.sumOf { it.debit }
+                val creditSum = grouped.sumOf { it.credit }
+                CashFlowCategoryLedgerRow(
+                    no = 0,
+                    categoryKey = key,
+                    categoryLabel = humanCategory(key),
+                    transactionCount = grouped.size,
+                    totalDebit = debitSum,
+                    totalCredit = creditSum,
+                    netAmount = debitSum - creditSum
+                )
+            }
+            .sortedByDescending { it.totalDebit + it.totalCredit }
+            .mapIndexed { idx, row -> row.copy(no = idx + 1) }
+    }
+
     fun generateCashFlowPdfFile(
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: CashFlowLedgerSnapshot
+        snapshot: CashFlowLedgerSnapshot,
+        summaryByCategory: Boolean = false
     ): File {
         val safePeriod = snapshot.period.name.lowercase(Locale.US)
         val safeBox = snapshot.cashboxLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
+        val modeSuffix = if (summaryByCategory) "_per_kategori" else ""
         val outFile = File(
             context.cacheDir,
-            "laporan_arus_kas_${safePeriod}_${safeBox}_${formatDayKey(System.currentTimeMillis())}.pdf"
+            "laporan_arus_kas_${safePeriod}${modeSuffix}_${safeBox}_${formatDayKey(System.currentTimeMillis())}.pdf"
         )
 
         val typeLabel = when (snapshot.filterType) {
@@ -228,6 +259,7 @@ object CashFlowPdfHelper {
             add("Periode: $effectivePeriodLabel")
             add("Akun: ${snapshot.cashboxLabel}")
             add("Filter: $typeLabel")
+            if (summaryByCategory) add("Mode: Ringkasan Per Kategori")
             if (snapshot.searchQuery.isNotBlank()) add("Cari: \"${snapshot.searchQuery}\"")
             add("Dicetak oleh: $operatorName")
         }.joinToString(" • ")
@@ -238,7 +270,8 @@ object CashFlowPdfHelper {
             settings = settings,
             operatorName = operatorName,
             subtitle = subtitle,
-            snapshot = snapshot
+            snapshot = snapshot,
+            summaryByCategory = summaryByCategory
         )
         try {
             composer.renderAll()
@@ -255,14 +288,16 @@ object CashFlowPdfHelper {
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: CashFlowLedgerSnapshot
+        snapshot: CashFlowLedgerSnapshot,
+        summaryByCategory: Boolean = false
     ) {
         try {
-            val file = generateCashFlowPdfFile(context, settings, operatorName, snapshot)
+            val file = generateCashFlowPdfFile(context, settings, operatorName, snapshot, summaryByCategory)
+            val modeJobSuffix = if (summaryByCategory) "_Per_Kategori" else ""
             ReportPdfHelper.launchA4PdfPrintJob(
                 context = context,
                 pdfFile = file,
-                jobName = "Laporan_Arus_Kas_${snapshot.period.name}"
+                jobName = "Laporan_Arus_Kas_${snapshot.period.name}${modeJobSuffix}"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak PDF arus kas: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -273,15 +308,17 @@ object CashFlowPdfHelper {
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: CashFlowLedgerSnapshot
+        snapshot: CashFlowLedgerSnapshot,
+        summaryByCategory: Boolean = false
     ) {
         try {
-            val file = generateCashFlowPdfFile(context, settings, operatorName, snapshot)
+            val file = generateCashFlowPdfFile(context, settings, operatorName, snapshot, summaryByCategory)
             val periodLabel = snapshot.periodDetailLabel.ifBlank { snapshot.period.label }
+            val modeLabel = if (summaryByCategory) " - Per Kategori" else ""
             ReportPdfHelper.sharePdfFile(
                 context = context,
                 pdfFile = file,
-                subject = "Laporan Arus Kas ($periodLabel) - ${settings.storeName}",
+                subject = "Laporan Arus Kas ($periodLabel$modeLabel) - ${settings.storeName}",
                 chooserTitle = "Bagikan Laporan Arus Kas PDF"
             )
         } catch (e: Exception) {
@@ -321,8 +358,26 @@ object CashFlowPdfHelper {
         private val settings: StoreSettingsEntity,
         private val operatorName: String,
         private val subtitle: String,
-        private val snapshot: CashFlowLedgerSnapshot
+        private val snapshot: CashFlowLedgerSnapshot,
+        private val summaryByCategory: Boolean
     ) {
+        private val categoryRows: List<CashFlowCategoryLedgerRow> =
+            if (summaryByCategory) buildCategorySummaryRows(snapshot.rows) else emptyList()
+
+        // Category summary column widths summing to 531pt
+        private val catColNo = 28f
+        private val catColName = 186f
+        private val catColCount = 47f
+        private val catColDebit = 90f
+        private val catColCredit = 90f
+        private val catColNet = 90f
+
+        private val catXNo = MARGIN_X
+        private val catXName = catXNo + catColNo
+        private val catXCount = catXName + catColName
+        private val catXDebit = catXCount + catColCount
+        private val catXCredit = catXDebit + catColDebit
+        private val catXNet = catXCredit + catColCredit
         private var currentPage: PdfDocument.Page? = null
         private var canvas: Canvas? = null
         private var pageNumber = 0
@@ -450,22 +505,37 @@ object CashFlowPdfHelper {
         fun renderAll() {
             newPage(fullHeader = true)
             drawSummaryStrip()
-            drawSectionLabel("Buku Kas Umum / Mutasi Arus Kas (${snapshot.rows.size} Transaksi)")
-            drawTableHeader()
 
-            if (snapshot.isFullReconciled) {
-                drawOpeningBalanceRow()
-            }
-
-            if (snapshot.rows.isEmpty()) {
-                drawEmptyTableRow()
-            } else {
-                snapshot.rows.forEachIndexed { idx, row ->
-                    drawLedgerRow(row, isEven = idx % 2 == 1)
+            if (summaryByCategory) {
+                drawSectionLabel("Ringkasan Jurnal Per Kategori (${categoryRows.size} Kategori • ${snapshot.rows.size} Transaksi)")
+                drawCategoryTableHeader()
+                if (categoryRows.isEmpty()) {
+                    drawEmptyTableRow(forCategory = true)
+                } else {
+                    categoryRows.forEachIndexed { idx, row ->
+                        drawCategoryRow(row, isEven = idx % 2 == 1)
+                    }
                 }
+                drawCategoryTotalsAndClosingRows()
+            } else {
+                drawSectionLabel("Buku Kas Umum / Mutasi Arus Kas (${snapshot.rows.size} Transaksi)")
+                drawTableHeader()
+
+                if (snapshot.isFullReconciled) {
+                    drawOpeningBalanceRow()
+                }
+
+                if (snapshot.rows.isEmpty()) {
+                    drawEmptyTableRow(forCategory = false)
+                } else {
+                    snapshot.rows.forEachIndexed { idx, row ->
+                        drawLedgerRow(row, isEven = idx % 2 == 1)
+                    }
+                }
+
+                drawTotalsAndClosingRows()
             }
 
-            drawTotalsAndClosingRows()
             drawAccountingNotes()
             drawSignatureFooter()
             finishCurrentPage()
@@ -492,7 +562,8 @@ object CashFlowPdfHelper {
             val footerY = PAGE_HEIGHT_PT - 18f
             c.drawLine(MARGIN_X, footerY - 12f, X_RIGHT, footerY - 12f, gridLinePaint)
             c.drawText(printedTimestampText, MARGIN_X, footerY, mutedPaint)
-            drawRightText(c, "Laporan Arus Kas • Halaman $pageNumber", X_RIGHT, footerY, mutedPaint)
+            val footerTitle = if (summaryByCategory) "Laporan Arus Kas (Per Kategori)" else "Laporan Arus Kas"
+            drawRightText(c, "$footerTitle • Halaman $pageNumber", X_RIGHT, footerY, mutedPaint)
             pdf.finishPage(page)
             currentPage = null
             canvas = null
@@ -517,7 +588,12 @@ object CashFlowPdfHelper {
 
             c.drawText(settings.storeName.uppercase(Locale.getDefault()), textLeftX, y + 10f, storeNamePaint)
             c.drawText("LAPORAN ARUS KAS", X_RIGHT, y + 10f, docTitlePaint)
-            c.drawText("Buku Kas Umum (Debet & Kredit)", X_RIGHT, y + 21f, docSubTitleRightPaint)
+            val docSubtitle = if (summaryByCategory) {
+                "Ringkasan Jurnal Per Kategori (Debet & Kredit)"
+            } else {
+                "Buku Kas Umum (Debet & Kredit)"
+            }
+            c.drawText(docSubtitle, X_RIGHT, y + 21f, docSubTitleRightPaint)
 
             var leftY = y + 21f
             if (settings.tagline.isNotBlank()) {
@@ -547,7 +623,12 @@ object CashFlowPdfHelper {
 
         private fun drawContinuationHeader() {
             val c = canvas ?: return
-            c.drawText("${settings.storeName} — LAPORAN ARUS KAS (Lanjutan)", MARGIN_X, y + 8f, subtitlePaint)
+            val contLabel = if (summaryByCategory) {
+                "LAPORAN ARUS KAS - PER KATEGORI (Lanjutan)"
+            } else {
+                "LAPORAN ARUS KAS (Lanjutan)"
+            }
+            c.drawText("${settings.storeName} — $contLabel", MARGIN_X, y + 8f, subtitlePaint)
             drawRightText(c, snapshot.periodDetailLabel.ifBlank { snapshot.period.label }, X_RIGHT, y + 8f, mutedPaint)
             y += 14f
             c.drawLine(MARGIN_X, y, X_RIGHT, y, borderStrokePaint)
@@ -573,8 +654,10 @@ object CashFlowPdfHelper {
                     )
                 )
             } else {
+                val firstTitle = if (summaryByCategory) "JUMLAH KATEGORI" else "JUMLAH MUTASI"
+                val firstValue = if (summaryByCategory) "${categoryRows.size} Kategori" else "${snapshot.rows.size} Baris"
                 listOf(
-                    Triple("JUMLAH MUTASI", "${snapshot.rows.size} Baris", colorInk),
+                    Triple(firstTitle, firstValue, colorInk),
                     Triple("TOTAL DEBET (MASUK)", formatRupiah(snapshot.totalDebit), colorPrimary),
                     Triple("TOTAL KREDIT (KELUAR)", formatRupiah(snapshot.totalCredit), colorDanger),
                     Triple(
@@ -675,20 +758,149 @@ object CashFlowPdfHelper {
             y += rowH
         }
 
-        private fun drawEmptyTableRow() {
+        private fun drawEmptyTableRow(forCategory: Boolean) {
             val rowH = 34f
-            ensureSpace(rowH) { drawTableHeader() }
+            ensureSpace(rowH) {
+                if (forCategory) drawCategoryTableHeader() else drawTableHeader()
+            }
             val c = canvas ?: return
             c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, zebraFillPaint)
             c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, borderStrokePaint)
+            val emptyMessage = if (forCategory) {
+                "Belum ada ringkasan kategori arus kas pada filter dan periode yang dipilih."
+            } else {
+                "Belum ada mutasi arus kas pada filter dan periode yang dipilih."
+            }
             drawCenteredText(
                 c,
-                "Belum ada mutasi arus kas pada filter dan periode yang dipilih.",
+                emptyMessage,
                 MARGIN_X + CONTENT_WIDTH / 2f,
                 y + 20f,
                 mutedPaint
             )
             y += rowH
+        }
+
+        private fun drawCategoryTableHeader() {
+            ensureSpace(24f)
+            val c = canvas ?: return
+            val rowH = 22f
+            c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, headerBarPaint)
+
+            drawCenteredText(c, "No", catXNo + catColNo / 2f, y + 14f, thPaint)
+            c.drawText("Kategori Transaksi", catXName + 6f, y + 14f, thPaint)
+            drawCenteredText(c, "Jml", catXCount + catColCount / 2f, y + 14f, thPaint)
+            drawRightText(c, "Debet (Rp)", catXDebit + catColDebit - 6f, y + 14f, thPaint)
+            drawRightText(c, "Kredit (Rp)", catXCredit + catColCredit - 6f, y + 14f, thPaint)
+            drawRightText(c, "Selisih (Rp)", catXNet + catColNet - 6f, y + 14f, thPaint)
+
+            val headerSep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(70, 255, 255, 255)
+                strokeWidth = 0.6f
+            }
+            listOf(catXName, catXCount, catXDebit, catXCredit, catXNet).forEach { sx ->
+                c.drawLine(sx, y, sx, y + rowH, headerSep)
+            }
+            y += rowH
+        }
+
+        private fun drawCategoryVerticalGrid(c: Canvas, topY: Float, bottomY: Float) {
+            listOf(catXNo, catXName, catXCount, catXDebit, catXCredit, catXNet, X_RIGHT).forEach { sx ->
+                c.drawLine(sx, topY, sx, bottomY, gridLinePaint)
+            }
+        }
+
+        private fun drawCategoryRow(row: CashFlowCategoryLedgerRow, isEven: Boolean) {
+            val nameMaxW = catColName - 12f
+            val nameLines = ReceiptPdfHelper.wrapTextByWidth(row.categoryLabel.ifBlank { "Lainnya" }, nameMaxW) {
+                bodyBoldPaint.measureText(it)
+            }
+            val rowH = maxOf(22f, nameLines.size * 10f + 10f)
+            ensureSpace(rowH) { drawCategoryTableHeader() }
+
+            val c = canvas ?: return
+            if (isEven) {
+                c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, zebraFillPaint)
+            }
+            drawCategoryVerticalGrid(c, y, y + rowH)
+            c.drawLine(MARGIN_X, y + rowH, X_RIGHT, y + rowH, gridLinePaint)
+
+            drawCenteredText(c, row.no.toString(), catXNo + catColNo / 2f, y + 13f, bodyPaint)
+
+            var ty = y + 13f
+            nameLines.forEach { line ->
+                c.drawText(line, catXName + 6f, ty, bodyBoldPaint)
+                ty += 10f
+            }
+
+            drawCenteredText(c, row.transactionCount.toString(), catXCount + catColCount / 2f, y + 13f, monoPaint)
+
+            val debitPaint = if (row.totalDebit > 0L) {
+                Paint(monoPaint).apply { color = colorPrimary }
+            } else {
+                mutedPaint
+            }
+            drawRightText(c, formatAccountingAmount(row.totalDebit), catXDebit + catColDebit - 6f, y + 13f, debitPaint)
+
+            val creditPaint = if (row.totalCredit > 0L) {
+                Paint(monoPaint).apply { color = colorDanger }
+            } else {
+                mutedPaint
+            }
+            drawRightText(c, formatAccountingAmount(row.totalCredit), catXCredit + catColCredit - 6f, y + 13f, creditPaint)
+
+            val netPaint = Paint(monoBoldPaint).apply {
+                color = if (row.netAmount >= 0L) colorPrimary else colorDanger
+            }
+            drawRightText(c, formatBalanceAmount(row.netAmount), catXNet + catColNet - 6f, y + 13f, netPaint)
+
+            y += rowH
+        }
+
+        private fun drawCategoryTotalsAndClosingRows() {
+            val totalRowH = 22f
+            val closingRowH = 22f
+            ensureSpace(totalRowH + closingRowH + 8f) { drawCategoryTableHeader() }
+            val c = canvas ?: return
+
+            // Total row
+            c.drawRect(MARGIN_X, y, X_RIGHT, y + totalRowH, totalFillPaint)
+            c.drawLine(MARGIN_X, y, X_RIGHT, y, doubleLinePaint)
+            drawCategoryVerticalGrid(c, y, y + totalRowH)
+            c.drawLine(MARGIN_X, y + totalRowH, X_RIGHT, y + totalRowH, borderStrokePaint)
+
+            c.drawText("TOTAL KESELURUHAN", catXName + 6f, y + 14f, bodyBoldPaint)
+            drawCenteredText(c, snapshot.rows.size.toString(), catXCount + catColCount / 2f, y + 14f, monoBoldPaint)
+            val totalDebPaint = Paint(monoBoldPaint).apply { color = colorPrimary }
+            val totalCredPaint = Paint(monoBoldPaint).apply { color = colorDanger }
+            val totalNetPaint = Paint(monoBoldPaint).apply {
+                color = if (snapshot.netChange >= 0L) colorPrimary else colorDanger
+            }
+            drawRightText(c, formatBalanceAmount(snapshot.totalDebit), catXDebit + catColDebit - 6f, y + 14f, totalDebPaint)
+            drawRightText(c, formatBalanceAmount(snapshot.totalCredit), catXCredit + catColCredit - 6f, y + 14f, totalCredPaint)
+            drawRightText(c, formatBalanceAmount(snapshot.netChange), catXNet + catColNet - 6f, y + 14f, totalNetPaint)
+            y += totalRowH
+
+            // Closing balance / net change row
+            val closingLabel = if (snapshot.isFullReconciled) {
+                "SALDO AKHIR KAS (${snapshot.cashboxLabel})"
+            } else {
+                "SELISIH BERSIH (DEBET - KREDIT)"
+            }
+            val closingValue = if (snapshot.isFullReconciled) snapshot.closingBalance else snapshot.netChange
+            c.drawRect(MARGIN_X, y, X_RIGHT, y + closingRowH, openingFillPaint)
+            drawCategoryVerticalGrid(c, y, y + closingRowH)
+
+            c.drawText(closingLabel, catXName + 6f, y + 14f, bodyBoldPaint)
+            val closingPaint = Paint(monoBoldPaint).apply {
+                color = if (closingValue >= 0L) colorPrimary else colorDanger
+                textSize = 8.2f
+            }
+            drawRightText(c, formatRupiah(closingValue), catXNet + catColNet - 6f, y + 14f, closingPaint)
+
+            c.drawLine(MARGIN_X, y + closingRowH, X_RIGHT, y + closingRowH, doubleLinePaint)
+            c.drawLine(MARGIN_X, y + closingRowH + 2.2f, X_RIGHT, y + closingRowH + 2.2f, doubleLinePaint)
+            y += closingRowH + 10f
         }
 
         private fun drawLedgerRow(row: CashFlowLedgerRow, isEven: Boolean) {
@@ -808,18 +1020,33 @@ object CashFlowPdfHelper {
         private fun drawAccountingNotes() {
             ensureSpace(26f)
             val c = canvas ?: return
-            c.drawText(
-                "Catatan: Kolom Debet mencatat uang masuk / penambahan kas, kolom Kredit mencatat uang keluar / pengurangan kas.",
-                MARGIN_X,
-                y + 8f,
-                metaPaint
-            )
-            c.drawText(
-                "Urutan transaksi disusun kronologis (terlama ke terbaru) untuk perhitungan saldo berjalan seperti buku kas akuntansi.",
-                MARGIN_X,
-                y + 17f,
-                metaPaint
-            )
+            if (summaryByCategory) {
+                c.drawText(
+                    "Catatan: Jurnal diperingkas per kategori transaksi. Kolom Debet mencatat uang masuk, kolom Kredit mencatat uang keluar.",
+                    MARGIN_X,
+                    y + 8f,
+                    metaPaint
+                )
+                c.drawText(
+                    "Urutan kategori disusun berdasarkan total volume transaksi terbesar (Debet + Kredit) pada periode yang dipilih.",
+                    MARGIN_X,
+                    y + 17f,
+                    metaPaint
+                )
+            } else {
+                c.drawText(
+                    "Catatan: Kolom Debet mencatat uang masuk / penambahan kas, kolom Kredit mencatat uang keluar / pengurangan kas.",
+                    MARGIN_X,
+                    y + 8f,
+                    metaPaint
+                )
+                c.drawText(
+                    "Urutan transaksi disusun kronologis (terlama ke terbaru) untuk perhitungan saldo berjalan seperti buku kas akuntansi.",
+                    MARGIN_X,
+                    y + 17f,
+                    metaPaint
+                )
+            }
             y += 28f
         }
 

@@ -879,4 +879,62 @@ class ExampleUnitTest {
     assertEquals("Rp 5.000.000", annualOwner.first { it.label == "Selisih Omzet - Beli" }.value)
     assertEquals("240 Nota", annualOwner.first { it.label == "Jumlah Transaksi" }.value)
   }
+
+  @Test
+  fun cashFlowCategorySummaryRows_groupsCountsSortsAndCalculatesNet() {
+    val entries = listOf(
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 1L, cashboxId = 1L, cashboxName = "Kas Tunai", type = "IN",
+        category = "PENJUALAN", amount = 100000L, description = "Nota 1", timestamp = 1000L
+      ),
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 2L, cashboxId = 1L, cashboxName = "Kas Tunai", type = "IN",
+        category = "PENJUALAN", amount = 50000L, description = "Nota 2", timestamp = 2000L
+      ),
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 3L, cashboxId = 1L, cashboxName = "Kas Tunai", type = "OUT",
+        category = "PEMBELIAN", amount = 200000L, description = "Kulakan", timestamp = 3000L
+      ),
+      com.kasirkupos.data.local.CashFlowEntity(
+        id = 4L, cashboxId = 1L, cashboxName = "Kas Tunai", type = "OUT",
+        category = "", amount = 25000L, description = "Biaya kecil", timestamp = 4000L
+      )
+    )
+    val snapshot = com.kasirkupos.util.CashFlowPdfHelper.buildLedgerSnapshot(
+      allCashFlows = entries,
+      cashboxes = listOf(CashboxEntity(id = 1L, name = "Kas Tunai", type = "TUNAI", balance = 500000L)),
+      period = com.kasirkupos.util.CashFlowPeriod.SEMUA,
+      filterType = "ALL",
+      filterBoxId = null
+    )
+    val catRows = com.kasirkupos.util.CashFlowPdfHelper.buildCategorySummaryRows(snapshot.rows)
+    assertEquals(3, catRows.size)
+
+    // Sorted descending by volume (debit + credit): PEMBELIAN (200k), PENJUALAN (150k), LAINNYA (25k)
+    assertEquals(1, catRows[0].no)
+    assertEquals("PEMBELIAN", catRows[0].categoryKey)
+    assertEquals(1, catRows[0].transactionCount)
+    assertEquals(0L, catRows[0].totalDebit)
+    assertEquals(200000L, catRows[0].totalCredit)
+    assertEquals(-200000L, catRows[0].netAmount)
+
+    assertEquals(2, catRows[1].no)
+    assertEquals("PENJUALAN", catRows[1].categoryKey)
+    assertEquals(2, catRows[1].transactionCount)
+    assertEquals(150000L, catRows[1].totalDebit)
+    assertEquals(0L, catRows[1].totalCredit)
+    assertEquals(150000L, catRows[1].netAmount)
+
+    assertEquals(3, catRows[2].no)
+    assertEquals("LAINNYA", catRows[2].categoryKey)
+    assertEquals("Lainnya", catRows[2].categoryLabel)
+    assertEquals(1, catRows[2].transactionCount)
+    assertEquals(25000L, catRows[2].totalCredit)
+    assertEquals(-25000L, catRows[2].netAmount)
+
+    assertEquals(snapshot.totalDebit, catRows.sumOf { it.totalDebit })
+    assertEquals(snapshot.totalCredit, catRows.sumOf { it.totalCredit })
+    assertEquals(snapshot.netChange, catRows.sumOf { it.netAmount })
+    assertEquals(emptyList<com.kasirkupos.util.CashFlowCategoryLedgerRow>(), com.kasirkupos.util.CashFlowPdfHelper.buildCategorySummaryRows(emptyList()))
+  }
 }
