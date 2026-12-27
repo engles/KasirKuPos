@@ -580,7 +580,7 @@ fun AboutScreen(viewModel: PosViewModel) {
     val context = LocalContext.current
     val settings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val developerName = "EJSoft"
-    val developerEmail = "englesdwi@gmail.com"
+    val developerEmail = "ejsoftdev@gmail.com"
 
     Column(
         Modifier
@@ -603,10 +603,10 @@ fun AboutScreen(viewModel: PosViewModel) {
                 )
                 Text("Aplikasi kasir dan pembukuan toko terpadu berbasis SQLite lokal (Room Database).")
                 HorizontalDivider()
-                Text("• Transaksi Produk: Penjualan, Retur Penjualan, Pembelian, Retur Pembelian")
-                Text("• Keuangan: Cashbox, Arus Uang, Hutang/Piutang, Pemindahan Saldo")
+                Text("• Transaksi Produk: Penjualan, Retur Penjualan, Pembelian, Retur Pembelian, Mutasi Stok")
+                Text("• Keuangan: Cashbox, Arus Uang, Hutang/Piutang, Pemindahan Saldo, Jurnal Kas")
                 Text("• Hardware: CameraX + ML Kit Barcode Scanner & Printer Thermal Bluetooth ESC/POS")
-                Text("• Fitur Tambahan: Nomor Antrian Harian, Kirim Nota WhatsApp, PDF & Gambar, Upload Laporan CSV")
+                Text("• Fitur Tambahan: Kirim Nota WhatsApp, PDF & Gambar, Upload Laporan CSV")
                 HorizontalDivider()
                 Text(
                     "Toko Aktif: ${settings.storeName}",
@@ -725,8 +725,10 @@ fun AboutScreen(viewModel: PosViewModel) {
 
                 DeveloperInfoRow(
                     icon = Icons.Filled.Apps,
-                    label = "Application ID",
-                    value = BuildConfig.APPLICATION_ID
+                    //label = "Application ID",
+                    //value = BuildConfig.APPLICATION_ID
+                    label = "Programmer",
+                    valeu = "Alfan Mahbuby"
                 )
 
                 DeveloperInfoRow(
