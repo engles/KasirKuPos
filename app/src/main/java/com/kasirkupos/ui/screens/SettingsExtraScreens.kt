@@ -728,7 +728,7 @@ fun AboutScreen(viewModel: PosViewModel) {
                     //label = "Application ID",
                     //value = BuildConfig.APPLICATION_ID
                     label = "Programmer",
-                    valeu = "Alfan Mahbuby"
+                    value = "Alfan Mahbuby"
                 )
 
                 DeveloperInfoRow(
