@@ -1006,4 +1006,63 @@ class ExampleUnitTest {
       com.kasirkupos.util.StockMutationPdfHelper.buildProductSummaryRows(emptyList())
     )
   }
+
+  @Test
+  fun salesReportYearFilterAndInvoiceHistoryToggle_filtersAndFormatsSubtitle() {
+    val y2025 = com.kasirkupos.ui.components.ReportDateFilterUtils.yearMillis(2025)
+    val y2026 = com.kasirkupos.ui.components.ReportDateFilterUtils.yearMillis(2026)
+
+    val sales = listOf(
+      SaleEntity(
+        id = 1L, invoiceNo = "INV-2025", queueNumber = "A-001", customerId = null, customerName = "Umum",
+        priceLevelName = "Umum", operatorName = "Kasir",
+        subtotal = 50000L, discountAmount = 0L, taxAmount = 0L, total = 50000L,
+        paidAmount = 50000L, changeAmount = 0L, paymentMethod = "TUNAI", cashboxId = 1L,
+        status = "SELESAI", timestamp = y2025 + 1000L
+      ),
+      SaleEntity(
+        id = 2L, invoiceNo = "INV-2026", queueNumber = "A-002", customerId = null, customerName = "Umum",
+        priceLevelName = "Umum", operatorName = "Kasir",
+        subtotal = 80000L, discountAmount = 0L, taxAmount = 0L, total = 80000L,
+        paidAmount = 80000L, changeAmount = 0L, paymentMethod = "TUNAI", cashboxId = 1L,
+        status = "SELESAI", timestamp = y2026 + 1000L
+      )
+    )
+    val items = listOf(
+      SaleItemEntity(
+        id = 1L, saleId = 1L, productId = 10L, productName = "Produk A", barcode = "111",
+        qty = 2, unitPrice = 25000L, costPrice = 15000L, subtotal = 50000L
+      ),
+      SaleItemEntity(
+        id = 2L, saleId = 2L, productId = 10L, productName = "Produk A", barcode = "111",
+        qty = 4, unitPrice = 20000L, costPrice = 12000L, subtotal = 80000L
+      )
+    )
+
+    val snap2025 = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = items,
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.TAHUN_INI,
+      query = "",
+      referenceTimeMs = y2025
+    )
+    assertEquals(1, snap2025.filteredSales.size)
+    assertEquals("INV-2025", snap2025.filteredSales[0].invoiceNo)
+    assertEquals(50000L, snap2025.totalRevenue)
+
+    val snap2026 = com.kasirkupos.ui.screens.SalesReportAggregator.build(
+      sales = sales,
+      saleItems = items,
+      period = com.kasirkupos.ui.screens.SalesReportPeriod.TAHUN_INI,
+      query = "",
+      referenceTimeMs = y2026
+    )
+    assertEquals(1, snap2026.filteredSales.size)
+    assertEquals("INV-2026", snap2026.filteredSales[0].invoiceNo)
+    assertEquals(80000L, snap2026.totalRevenue)
+
+    assertEquals("Tahunan", com.kasirkupos.ui.screens.SalesReportPeriod.TAHUN_INI.label)
+    assertEquals("", ReportPdfHelper.buildInvoiceHistorySubtitleSuffix(true))
+    assertEquals(" • Tanpa Riwayat Per Nota", ReportPdfHelper.buildInvoiceHistorySubtitleSuffix(false))
+  }
 }

@@ -28,8 +28,10 @@ import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
 import com.kasirkupos.ui.components.MonthFilterBar
 import com.kasirkupos.ui.components.ReportDateFilterUtils
+import com.kasirkupos.ui.components.ReportInvoiceHistoryToggleRow
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
+import com.kasirkupos.ui.components.YearFilterBar
 import com.kasirkupos.ui.theme.DangerRed
 import com.kasirkupos.ui.theme.JetBrainsMonoFamily
 import com.kasirkupos.ui.theme.SuccessGreen
@@ -43,7 +45,7 @@ import com.kasirkupos.util.formatYearKey
 enum class SalesReportPeriod(val label: String) {
     HARI_INI("Harian"),
     BULAN_INI("Bulanan"),
-    TAHUN_INI("Tahun Ini"),
+    TAHUN_INI("Tahunan"),
     SEMUA("Semua")
 }
 
@@ -249,20 +251,34 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
     var selectedPeriod by remember { mutableStateOf(SalesReportPeriod.HARI_INI) }
     var selectedDayMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedYearMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showInvoiceHistoryMonthYear by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Per Item Barang, 1 = Per Transaksi
+
+    val isMonthOrYearPeriod = selectedPeriod == SalesReportPeriod.BULAN_INI ||
+        selectedPeriod == SalesReportPeriod.TAHUN_INI
+    val effectiveIncludeInvoiceHistory = if (isMonthOrYearPeriod) showInvoiceHistoryMonthYear else true
+
+    LaunchedEffect(effectiveIncludeInvoiceHistory) {
+        if (!effectiveIncludeInvoiceHistory && selectedTab == 1) {
+            selectedTab = 0
+        }
+    }
 
     val referenceTimeMs = when (selectedPeriod) {
         SalesReportPeriod.HARI_INI -> selectedDayMillis
         SalesReportPeriod.BULAN_INI -> selectedMonthMillis
-        else -> System.currentTimeMillis()
+        SalesReportPeriod.TAHUN_INI -> selectedYearMillis
+        SalesReportPeriod.SEMUA -> System.currentTimeMillis()
     }
 
-    val effectivePeriodLabel = remember(selectedPeriod, selectedDayMillis, selectedMonthMillis) {
+    val effectivePeriodLabel = remember(selectedPeriod, selectedDayMillis, selectedMonthMillis, selectedYearMillis) {
         when (selectedPeriod) {
             SalesReportPeriod.HARI_INI -> "Harian (${ReportDateFilterUtils.formatDayDisplay(selectedDayMillis)})"
             SalesReportPeriod.BULAN_INI -> "Bulanan (${ReportDateFilterUtils.formatMonthDisplay(selectedMonthMillis)})"
-            else -> selectedPeriod.label
+            SalesReportPeriod.TAHUN_INI -> "Tahunan (${formatYearKey(selectedYearMillis)})"
+            SalesReportPeriod.SEMUA -> selectedPeriod.label
         }
     }
 
@@ -311,7 +327,8 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             searchQuery = searchQuery,
                             snapshot = snapshot,
                             showCostAndProfit = showCostAndProfit,
-                            periodLabelOverride = effectivePeriodLabel
+                            periodLabelOverride = effectivePeriodLabel,
+                            includeInvoiceHistory = effectiveIncludeInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -332,7 +349,8 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                             searchQuery = searchQuery,
                             snapshot = snapshot,
                             showCostAndProfit = showCostAndProfit,
-                            periodLabelOverride = effectivePeriodLabel
+                            periodLabelOverride = effectivePeriodLabel,
+                            includeInvoiceHistory = effectiveIncludeInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -379,6 +397,25 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
                     selectedMonthMillis = selectedMonthMillis,
                     onSelectMonthMillis = { selectedMonthMillis = it },
                     testTagPrefix = "sales_report_month_filter"
+                )
+            }
+        } else if (selectedPeriod == SalesReportPeriod.TAHUN_INI) {
+            item {
+                YearFilterBar(
+                    selectedYearMillis = selectedYearMillis,
+                    onSelectYearMillis = { selectedYearMillis = it },
+                    testTagPrefix = "sales_report_year_filter"
+                )
+            }
+        }
+
+        if (isMonthOrYearPeriod) {
+            item {
+                ReportInvoiceHistoryToggleRow(
+                    checked = showInvoiceHistoryMonthYear,
+                    onCheckedChange = { showInvoiceHistoryMonthYear = it },
+                    invoiceCount = snapshot.filteredSales.size,
+                    testTag = "sales_report_invoice_history_toggle"
                 )
             }
         }
@@ -450,23 +487,32 @@ fun LaporanPenjualanScreen(viewModel: PosViewModel) {
             )
         }
 
-        // Mode Tabs: Per Item vs Per Transaksi
-        item {
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Per Item (${snapshot.itemSummaries.size})", fontWeight = FontWeight.SemiBold) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Per Nota (${snapshot.filteredSales.size})", fontWeight = FontWeight.SemiBold) }
+        // Mode Tabs: Per Item vs Per Transaksi (Per Nota hidden when toggle off for Bulanan/Tahunan)
+        if (effectiveIncludeInvoiceHistory) {
+            item {
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("Per Item (${snapshot.itemSummaries.size})", fontWeight = FontWeight.SemiBold) }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("Per Nota (${snapshot.filteredSales.size})", fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+            }
+        } else {
+            item {
+                SectionHeader(
+                    title = "Rincian Penjualan Per Item (${snapshot.itemSummaries.size})",
+                    subtitle = "Aktifkan opsi di atas untuk melihat riwayat per nota"
                 )
             }
         }
 
-        if (selectedTab == 0) {
+        if (!effectiveIncludeInvoiceHistory || selectedTab == 0) {
             if (snapshot.itemSummaries.isEmpty()) {
                 item {
                     EmptyStateView(

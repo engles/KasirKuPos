@@ -235,6 +235,9 @@ object ReportPdfHelper {
         return outFile
     }
 
+    fun buildInvoiceHistorySubtitleSuffix(includeInvoiceHistory: Boolean): String =
+        if (includeInvoiceHistory) "" else " • Tanpa Riwayat Per Nota"
+
     fun generateSalesReportPdfFile(
         context: Context,
         settings: StoreSettingsEntity,
@@ -243,17 +246,23 @@ object ReportPdfHelper {
         searchQuery: String,
         snapshot: SalesReportSnapshot,
         showCostAndProfit: Boolean,
-        periodLabelOverride: String? = null
+        periodLabelOverride: String? = null,
+        includeInvoiceHistory: Boolean = true
     ): File {
         val metrics = buildSalesSummaryMetrics(snapshot = snapshot, showCostAndProfit = showCostAndProfit)
         val effectivePeriodLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
         val subtitleParts = buildList {
             add("Periode: $effectivePeriodLabel")
             if (searchQuery.isNotBlank()) add("Filter: \"${searchQuery.trim()}\"")
+            if (!includeInvoiceHistory) add("Tanpa Riwayat Per Nota")
             add("Dicetak oleh: $operatorName")
         }
         val safePeriod = effectivePeriodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").lowercase()
-        val outFile = File(context.cacheDir, "laporan_penjualan_${safePeriod}_${formatDayKey(System.currentTimeMillis())}.pdf")
+        val modeSuffix = if (includeInvoiceHistory) "" else "_ringkas"
+        val outFile = createUniqueReportPdfFile(
+            context = context,
+            prefix = "laporan_penjualan_${safePeriod}${modeSuffix}"
+        )
 
         writePaginatedReportPdf(
             outFile = outFile,
@@ -284,18 +293,20 @@ object ReportPdfHelper {
                 )
             }
 
-            composer.drawSectionTitle("Riwayat Per Nota (${snapshot.filteredSales.size} Nota — Urutan Antrian Terbaru)")
-            if (snapshot.filteredSales.isEmpty()) {
-                composer.drawMutedParagraph("Belum ada nota penjualan pada periode ini.")
-            } else {
-                snapshot.filteredSales.forEachIndexed { idx, sale ->
-                    val items = snapshot.itemsBySale[sale.id].orEmpty()
-                    composer.drawSaleDetailBlock(
-                        index = idx + 1,
-                        sale = sale,
-                        items = items,
-                        showCostAndProfit = showCostAndProfit
-                    )
+            if (includeInvoiceHistory) {
+                composer.drawSectionTitle("Riwayat Per Nota (${snapshot.filteredSales.size} Nota — Urutan Antrian Terbaru)")
+                if (snapshot.filteredSales.isEmpty()) {
+                    composer.drawMutedParagraph("Belum ada nota penjualan pada periode ini.")
+                } else {
+                    snapshot.filteredSales.forEachIndexed { idx, sale ->
+                        val items = snapshot.itemsBySale[sale.id].orEmpty()
+                        composer.drawSaleDetailBlock(
+                            index = idx + 1,
+                            sale = sale,
+                            items = items,
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    }
                 }
             }
         }
@@ -329,7 +340,8 @@ object ReportPdfHelper {
         totalBeli: Long,
         monthExpenses: Long,
         dailyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ): File {
         val (totalCost, totalProfit) = computeSalesCostAndProfit(monthSales, itemsBySale)
         val metrics = buildMonthlySummaryMetrics(
@@ -343,13 +355,17 @@ object ReportPdfHelper {
         )
 
         val safeMonth = monthKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val outFile = File(context.cacheDir, "laporan_bulanan_${safeMonth}.pdf")
+        val modeSuffix = if (includeInvoiceHistory) "" else "_ringkas"
+        val outFile = createUniqueReportPdfFile(
+            context = context,
+            prefix = "laporan_bulanan_${safeMonth}${modeSuffix}"
+        )
 
         writePaginatedReportPdf(
             outFile = outFile,
             settings = settings,
             reportTitle = "LAPORAN BULANAN",
-            reportSubtitle = "Periode: $monthLabel ($monthKey) • Dicetak oleh: $operatorName"
+            reportSubtitle = "Periode: $monthLabel ($monthKey)${buildInvoiceHistorySubtitleSuffix(includeInvoiceHistory)} • Dicetak oleh: $operatorName"
         ) { composer ->
             composer.drawSectionTitle("Ringkasan Keuangan ($monthLabel)")
             composer.drawMetricsGrid(metrics)
@@ -364,17 +380,19 @@ object ReportPdfHelper {
                 )
             }
 
-            composer.drawSectionTitle("Riwayat Transaksi ($monthLabel • ${monthSales.size} Nota)")
-            if (monthSales.isEmpty()) {
-                composer.drawMutedParagraph("Belum ada transaksi penjualan pada bulan $monthLabel.")
-            } else {
-                monthSales.forEachIndexed { idx, sale ->
-                    composer.drawSaleDetailBlock(
-                        index = idx + 1,
-                        sale = sale,
-                        items = itemsBySale[sale.id].orEmpty(),
-                        showCostAndProfit = showCostAndProfit
-                    )
+            if (includeInvoiceHistory) {
+                composer.drawSectionTitle("Riwayat Transaksi ($monthLabel • ${monthSales.size} Nota)")
+                if (monthSales.isEmpty()) {
+                    composer.drawMutedParagraph("Belum ada transaksi penjualan pada bulan $monthLabel.")
+                } else {
+                    monthSales.forEachIndexed { idx, sale ->
+                        composer.drawSaleDetailBlock(
+                            index = idx + 1,
+                            sale = sale,
+                            items = itemsBySale[sale.id].orEmpty(),
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    }
                 }
             }
         }
@@ -391,7 +409,8 @@ object ReportPdfHelper {
         totalOmzet: Long,
         totalBeli: Long,
         monthlyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ): File {
         val (totalCost, totalProfit) = computeSalesCostAndProfit(yearSales, itemsBySale)
         val metrics = buildAnnualSummaryMetrics(
@@ -405,13 +424,17 @@ object ReportPdfHelper {
         )
 
         val safeYear = yearKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val outFile = File(context.cacheDir, "laporan_tahunan_${safeYear}.pdf")
+        val modeSuffix = if (includeInvoiceHistory) "" else "_ringkas"
+        val outFile = createUniqueReportPdfFile(
+            context = context,
+            prefix = "laporan_tahunan_${safeYear}${modeSuffix}"
+        )
 
         writePaginatedReportPdf(
             outFile = outFile,
             settings = settings,
             reportTitle = "LAPORAN TAHUNAN",
-            reportSubtitle = "Tahun: $yearKey • Dicetak oleh: $operatorName"
+            reportSubtitle = "Tahun: $yearKey${buildInvoiceHistorySubtitleSuffix(includeInvoiceHistory)} • Dicetak oleh: $operatorName"
         ) { composer ->
             composer.drawSectionTitle("Ringkasan Keuangan Tahun $yearKey")
             composer.drawMetricsGrid(metrics)
@@ -422,17 +445,19 @@ object ReportPdfHelper {
                 rows = monthlyBars.map { (m, amt) -> "$m $yearKey" to amt }
             )
 
-            composer.drawSectionTitle("Riwayat Transaksi Tahun $yearKey (${yearSales.size} Nota)")
-            if (yearSales.isEmpty()) {
-                composer.drawMutedParagraph("Belum ada transaksi penjualan pada tahun $yearKey.")
-            } else {
-                yearSales.forEachIndexed { idx, sale ->
-                    composer.drawSaleDetailBlock(
-                        index = idx + 1,
-                        sale = sale,
-                        items = itemsBySale[sale.id].orEmpty(),
-                        showCostAndProfit = showCostAndProfit
-                    )
+            if (includeInvoiceHistory) {
+                composer.drawSectionTitle("Riwayat Transaksi Tahun $yearKey (${yearSales.size} Nota)")
+                if (yearSales.isEmpty()) {
+                    composer.drawMutedParagraph("Belum ada transaksi penjualan pada tahun $yearKey.")
+                } else {
+                    yearSales.forEachIndexed { idx, sale ->
+                        composer.drawSaleDetailBlock(
+                            index = idx + 1,
+                            sale = sale,
+                            items = itemsBySale[sale.id].orEmpty(),
+                            showCostAndProfit = showCostAndProfit
+                        )
+                    }
                 }
             }
         }
@@ -522,7 +547,8 @@ object ReportPdfHelper {
         searchQuery: String,
         snapshot: SalesReportSnapshot,
         showCostAndProfit: Boolean,
-        periodLabelOverride: String? = null
+        periodLabelOverride: String? = null,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val effectiveLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
@@ -534,12 +560,14 @@ object ReportPdfHelper {
                 searchQuery = searchQuery,
                 snapshot = snapshot,
                 showCostAndProfit = showCostAndProfit,
-                periodLabelOverride = effectiveLabel
+                periodLabelOverride = effectiveLabel,
+                includeInvoiceHistory = includeInvoiceHistory
             )
+            val modeSuffix = if (includeInvoiceHistory) "" else "_Ringkas"
             launchA4PdfPrintJob(
                 context = context,
                 pdfFile = pdfFile,
-                jobName = "Laporan_Penjualan_${effectiveLabel.replace(Regex("[^A-Za-z0-9_-]"), "_")}"
+                jobName = "Laporan_Penjualan_${effectiveLabel.replace(Regex("[^A-Za-z0-9_-]"), "_")}$modeSuffix"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -554,7 +582,8 @@ object ReportPdfHelper {
         searchQuery: String,
         snapshot: SalesReportSnapshot,
         showCostAndProfit: Boolean,
-        periodLabelOverride: String? = null
+        periodLabelOverride: String? = null,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val effectiveLabel = periodLabelOverride?.takeIf { it.isNotBlank() } ?: period.label
@@ -566,7 +595,8 @@ object ReportPdfHelper {
                 searchQuery = searchQuery,
                 snapshot = snapshot,
                 showCostAndProfit = showCostAndProfit,
-                periodLabelOverride = effectiveLabel
+                periodLabelOverride = effectiveLabel,
+                includeInvoiceHistory = includeInvoiceHistory
             )
             sharePdfFile(
                 context = context,
@@ -591,7 +621,8 @@ object ReportPdfHelper {
         totalBeli: Long,
         monthExpenses: Long,
         dailyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val pdfFile = generateMonthlyReportPdfFile(
@@ -606,12 +637,14 @@ object ReportPdfHelper {
                 totalBeli = totalBeli,
                 monthExpenses = monthExpenses,
                 dailyBars = dailyBars,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                includeInvoiceHistory = includeInvoiceHistory
             )
+            val modeSuffix = if (includeInvoiceHistory) "" else "_Ringkas"
             launchA4PdfPrintJob(
                 context = context,
                 pdfFile = pdfFile,
-                jobName = "Laporan_Bulanan_${monthKey}"
+                jobName = "Laporan_Bulanan_${monthKey}$modeSuffix"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -630,7 +663,8 @@ object ReportPdfHelper {
         totalBeli: Long,
         monthExpenses: Long,
         dailyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val pdfFile = generateMonthlyReportPdfFile(
@@ -645,7 +679,8 @@ object ReportPdfHelper {
                 totalBeli = totalBeli,
                 monthExpenses = monthExpenses,
                 dailyBars = dailyBars,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                includeInvoiceHistory = includeInvoiceHistory
             )
             sharePdfFile(
                 context = context,
@@ -668,7 +703,8 @@ object ReportPdfHelper {
         totalOmzet: Long,
         totalBeli: Long,
         monthlyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val pdfFile = generateAnnualReportPdfFile(
@@ -681,12 +717,14 @@ object ReportPdfHelper {
                 totalOmzet = totalOmzet,
                 totalBeli = totalBeli,
                 monthlyBars = monthlyBars,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                includeInvoiceHistory = includeInvoiceHistory
             )
+            val modeSuffix = if (includeInvoiceHistory) "" else "_Ringkas"
             launchA4PdfPrintJob(
                 context = context,
                 pdfFile = pdfFile,
-                jobName = "Laporan_Tahunan_${yearKey}"
+                jobName = "Laporan_Tahunan_${yearKey}$modeSuffix"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak laporan PDF: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -703,7 +741,8 @@ object ReportPdfHelper {
         totalOmzet: Long,
         totalBeli: Long,
         monthlyBars: List<Pair<String, Long>>,
-        showCostAndProfit: Boolean
+        showCostAndProfit: Boolean,
+        includeInvoiceHistory: Boolean = true
     ) {
         try {
             val pdfFile = generateAnnualReportPdfFile(
@@ -716,7 +755,8 @@ object ReportPdfHelper {
                 totalOmzet = totalOmzet,
                 totalBeli = totalBeli,
                 monthlyBars = monthlyBars,
-                showCostAndProfit = showCostAndProfit
+                showCostAndProfit = showCostAndProfit,
+                includeInvoiceHistory = includeInvoiceHistory
             )
             sharePdfFile(
                 context = context,

@@ -30,6 +30,7 @@ import com.kasirkupos.ui.components.DayFilterBar
 import com.kasirkupos.ui.components.EmptyStateView
 import com.kasirkupos.ui.components.MonthFilterBar
 import com.kasirkupos.ui.components.ReportDateFilterUtils
+import com.kasirkupos.ui.components.ReportInvoiceHistoryToggleRow
 import com.kasirkupos.ui.components.SectionHeader
 import com.kasirkupos.ui.components.StatSummaryCard
 import com.kasirkupos.ui.components.YearFilterBar
@@ -207,6 +208,7 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
     val operatorName = currentOperator?.name ?: "Kasir"
 
     var selectedMonthMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showInvoiceHistory by remember { mutableStateOf(false) }
     val monthKey = remember(selectedMonthMillis) { formatMonthKey(selectedMonthMillis) }
     val monthLabel = remember(selectedMonthMillis) { ReportDateFilterUtils.formatMonthDisplay(selectedMonthMillis) }
 
@@ -250,6 +252,14 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
             )
         }
         item {
+            ReportInvoiceHistoryToggleRow(
+                checked = showInvoiceHistory,
+                onCheckedChange = { showInvoiceHistory = it },
+                invoiceCount = monthSales.size,
+                testTag = "monthly_report_invoice_history_toggle"
+            )
+        }
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -269,7 +279,8 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
                             totalBeli = totalBeli,
                             monthExpenses = monthExpenses,
                             dailyBars = dailyBars,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            includeInvoiceHistory = showInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -294,7 +305,8 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
                             totalBeli = totalBeli,
                             monthExpenses = monthExpenses,
                             dailyBars = dailyBars,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            includeInvoiceHistory = showInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -332,21 +344,23 @@ fun LaporanBulananScreen(viewModel: PosViewModel) {
                 }
             }
         }
-        item {
-            SectionHeader("Riwayat Transaksi ($monthLabel • ${monthSales.size})", "Lengkap dengan rincian item per nota")
-        }
-        if (monthSales.isEmpty()) {
+        if (showInvoiceHistory) {
             item {
-                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada bulan $monthLabel.")
+                SectionHeader("Riwayat Transaksi ($monthLabel • ${monthSales.size})", "Lengkap dengan rincian item per nota")
             }
-        } else {
-            items(monthSales, key = { it.id }) { s ->
-                SaleHistoryCard(
-                    sale = s,
-                    items = itemsBySale[s.id].orEmpty(),
-                    showCostAndProfit = showCostAndProfit,
-                    onOpenReceipt = { viewModel.showReceiptForSale(s) }
-                )
+            if (monthSales.isEmpty()) {
+                item {
+                    EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada bulan $monthLabel.")
+                }
+            } else {
+                items(monthSales, key = { it.id }) { s ->
+                    SaleHistoryCard(
+                        sale = s,
+                        items = itemsBySale[s.id].orEmpty(),
+                        showCostAndProfit = showCostAndProfit,
+                        onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                    )
+                }
             }
         }
     }
@@ -364,6 +378,7 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
     val showCostAndProfit = PosViewModel.canRoleViewProfit(currentOperator?.role)
     val operatorName = currentOperator?.name ?: "Kasir"
     var selectedYearMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showInvoiceHistory by remember { mutableStateOf(false) }
     val yearKey = remember(selectedYearMillis) { formatYearKey(selectedYearMillis) }
 
     val yearSales = remember(sales, yearKey) {
@@ -402,6 +417,14 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
             )
         }
         item {
+            ReportInvoiceHistoryToggleRow(
+                checked = showInvoiceHistory,
+                onCheckedChange = { showInvoiceHistory = it },
+                invoiceCount = yearSales.size,
+                testTag = "annual_report_invoice_history_toggle"
+            )
+        }
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -419,7 +442,8 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
                             totalOmzet = totalOmzet,
                             totalBeli = totalBeli,
                             monthlyBars = monthlyBars,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            includeInvoiceHistory = showInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -442,7 +466,8 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
                             totalOmzet = totalOmzet,
                             totalBeli = totalBeli,
                             monthlyBars = monthlyBars,
-                            showCostAndProfit = showCostAndProfit
+                            showCostAndProfit = showCostAndProfit,
+                            includeInvoiceHistory = showInvoiceHistory
                         )
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -470,21 +495,23 @@ fun LaporanTahunanScreen(viewModel: PosViewModel) {
                 }
             }
         }
-        item {
-            SectionHeader("Riwayat Transaksi ($yearKey • ${yearSales.size})", "Lengkap dengan rincian item per nota")
-        }
-        if (yearSales.isEmpty()) {
+        if (showInvoiceHistory) {
             item {
-                EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada tahun $yearKey.")
+                SectionHeader("Riwayat Transaksi ($yearKey • ${yearSales.size})", "Lengkap dengan rincian item per nota")
             }
-        } else {
-            items(yearSales, key = { it.id }) { s ->
-                SaleHistoryCard(
-                    sale = s,
-                    items = itemsBySale[s.id].orEmpty(),
-                    showCostAndProfit = showCostAndProfit,
-                    onOpenReceipt = { viewModel.showReceiptForSale(s) }
-                )
+            if (yearSales.isEmpty()) {
+                item {
+                    EmptyStateView(Icons.Default.ReceiptLong, "Belum Ada Transaksi", "Tidak ada nota penjualan pada tahun $yearKey.")
+                }
+            } else {
+                items(yearSales, key = { it.id }) { s ->
+                    SaleHistoryCard(
+                        sale = s,
+                        items = itemsBySale[s.id].orEmpty(),
+                        showCostAndProfit = showCostAndProfit,
+                        onOpenReceipt = { viewModel.showReceiptForSale(s) }
+                    )
+                }
             }
         }
     }
