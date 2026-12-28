@@ -131,7 +131,10 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     var showPdfPreview by remember { mutableStateOf(false) }
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
     var isGeneratingPdf by remember { mutableStateOf(false) }
+    var isExportingPdf by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
+    var previewRequestId by remember { mutableIntStateOf(0) }
+    var previewCategoryMode by remember { mutableStateOf(false) }
     var showFilterPanel by remember { mutableStateOf(false) }
 
     val referenceTimeMs = when (selectedPeriod) {
@@ -188,10 +191,14 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
         ) {
             FilledIconButton(
                 onClick = {
-                    showPdfPreview = true
-                    isGeneratingPdf = true
-                    pdfError = null
+                    val reqId = previewRequestId + 1
+                    previewRequestId = reqId
                     val categoryMode = isCategoryTab
+                    previewCategoryMode = categoryMode
+                    previewPdfFile = null
+                    pdfError = null
+                    isGeneratingPdf = true
+                    showPdfPreview = true
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
@@ -204,9 +211,11 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                                 )
                             }
                         }
-                        isGeneratingPdf = false
-                        result.onSuccess { previewPdfFile = it }
-                            .onFailure { pdfError = it.message ?: "Gagal membuat file PDF arus kas" }
+                        if (previewRequestId == reqId && showPdfPreview) {
+                            isGeneratingPdf = false
+                            result.onSuccess { previewPdfFile = it }
+                                .onFailure { pdfError = it.message ?: "Gagal membuat file PDF arus kas" }
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -219,14 +228,36 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
             }
             FilledTonalIconButton(
                 onClick = {
-                    CashFlowPdfHelper.printCashFlowPdf(
-                        context = context,
-                        settings = settings,
-                        operatorName = operatorName,
-                        snapshot = snapshot,
-                        summaryByCategory = isCategoryTab
-                    )
+                    if (isExportingPdf) return@FilledTonalIconButton
+                    isExportingPdf = true
+                    val categoryMode = isCategoryTab
+                    val snap = snapshot
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                CashFlowPdfHelper.generateCashFlowPdfFile(
+                                    context = context,
+                                    settings = settings,
+                                    operatorName = operatorName,
+                                    snapshot = snap,
+                                    summaryByCategory = categoryMode
+                                )
+                            }
+                        }
+                        isExportingPdf = false
+                        result.onSuccess { file ->
+                            val modeJobSuffix = if (categoryMode) "_Per_Kategori" else ""
+                            ReportPdfHelper.launchA4PdfPrintJob(
+                                context = context,
+                                pdfFile = file,
+                                jobName = "Laporan_Arus_Kas_${snap.period.name}$modeJobSuffix"
+                            )
+                        }.onFailure { err ->
+                            viewModel.emitMessage("Gagal mencetak PDF arus kas: ${err.message}")
+                        }
+                    }
                 },
+                enabled = !isExportingPdf,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -237,14 +268,38 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
             }
             FilledTonalIconButton(
                 onClick = {
-                    CashFlowPdfHelper.shareCashFlowPdf(
-                        context = context,
-                        settings = settings,
-                        operatorName = operatorName,
-                        snapshot = snapshot,
-                        summaryByCategory = isCategoryTab
-                    )
+                    if (isExportingPdf) return@FilledTonalIconButton
+                    isExportingPdf = true
+                    val categoryMode = isCategoryTab
+                    val snap = snapshot
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                CashFlowPdfHelper.generateCashFlowPdfFile(
+                                    context = context,
+                                    settings = settings,
+                                    operatorName = operatorName,
+                                    snapshot = snap,
+                                    summaryByCategory = categoryMode
+                                )
+                            }
+                        }
+                        isExportingPdf = false
+                        result.onSuccess { file ->
+                            val periodLabel = snap.periodDetailLabel.ifBlank { snap.period.label }
+                            val modeLabel = if (categoryMode) " - Per Kategori" else ""
+                            ReportPdfHelper.sharePdfFile(
+                                context = context,
+                                pdfFile = file,
+                                subject = "Laporan Arus Kas ($periodLabel$modeLabel) - ${settings.storeName}",
+                                chooserTitle = "Bagikan Laporan Arus Kas PDF"
+                            )
+                        }.onFailure { err ->
+                            viewModel.emitMessage("Gagal membagikan PDF arus kas: ${err.message}")
+                        }
+                    }
                 },
+                enabled = !isExportingPdf,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -421,17 +476,22 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
     }
 
     if (showPdfPreview) {
-        val isCategoryMode = selectedTab == 1
-        val modeSubtitle = if (isCategoryMode) " • Per Kategori" else ""
-        val modeJobSuffix = if (isCategoryMode) "_Per_Kategori" else ""
-        val modeSubjectSuffix = if (isCategoryMode) " - Per Kategori" else ""
+        val modeSubtitle = if (previewCategoryMode) " • Per Kategori" else ""
+        val modeJobSuffix = if (previewCategoryMode) "_Per_Kategori" else ""
+        val modeSubjectSuffix = if (previewCategoryMode) " - Per Kategori" else ""
         PdfPreviewDialog(
-            title = if (isCategoryMode) "Arus Kas & Jurnal (Per Kategori)" else "Laporan Arus Kas & Jurnal",
+            title = if (previewCategoryMode) "Arus Kas & Jurnal (Per Kategori)" else "Laporan Arus Kas & Jurnal",
             subtitle = "${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }} • ${snapshot.cashboxLabel}$modeSubtitle",
             pdfFile = previewPdfFile,
             isGenerating = isGeneratingPdf,
             errorMessage = pdfError,
-            onDismiss = { showPdfPreview = false },
+            onDismiss = {
+                previewRequestId += 1
+                showPdfPreview = false
+                previewPdfFile = null
+                isGeneratingPdf = false
+                pdfError = null
+            },
             onPrint = { file ->
                 ReportPdfHelper.launchA4PdfPrintJob(
                     context = context,
@@ -443,7 +503,7 @@ fun LaporanArusKasScreen(viewModel: PosViewModel) {
                 ReportPdfHelper.sharePdfFile(
                     context = context,
                     pdfFile = file,
-                    subject = "Laporan Arus Kas (${snapshot.period.label}$modeSubjectSuffix) - ${settings.storeName}",
+                    subject = "Laporan Arus Kas (${snapshot.periodDetailLabel.ifBlank { snapshot.period.label }}$modeSubjectSuffix) - ${settings.storeName}",
                     chooserTitle = "Bagikan Laporan Arus Kas PDF"
                 )
             }

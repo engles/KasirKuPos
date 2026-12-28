@@ -937,4 +937,73 @@ class ExampleUnitTest {
     assertEquals(snapshot.netChange, catRows.sumOf { it.netAmount })
     assertEquals(emptyList<com.kasirkupos.util.CashFlowCategoryLedgerRow>(), com.kasirkupos.util.CashFlowPdfHelper.buildCategorySummaryRows(emptyList()))
   }
+
+  @Test
+  fun stockMutationProductSummaryRows_numbersAndMatchesSnapshotTotals() {
+    val y2026 = com.kasirkupos.ui.components.ReportDateFilterUtils.yearMillis(2026)
+    val products = listOf(
+      com.kasirkupos.data.local.ProductEntity(
+        id = 1L, barcode = "899001", sku = "SKU-KOP", name = "Kopi Arabika",
+        categoryId = 1L, buyPrice = 12000L, sellPrice = 18000L, stock = 18, unit = "Pack"
+      ),
+      com.kasirkupos.data.local.ProductEntity(
+        id = 2L, barcode = "899002", sku = "SKU-GUL", name = "Gula Aren",
+        categoryId = 1L, buyPrice = 10000L, sellPrice = 15000L, stock = 22, unit = "Pcs"
+      )
+    )
+    val movements = listOf(
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 1L, productId = 1L, productName = "Kopi Arabika", type = "PURCHASE",
+        qtyChange = 20, stockAfter = 20, note = "Beli", timestamp = y2026 + 1000L
+      ),
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 2L, productId = 1L, productName = "Kopi Arabika", type = "SALE",
+        qtyChange = -2, stockAfter = 18, note = "Jual", timestamp = y2026 + 2000L
+      ),
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 3L, productId = 2L, productName = "Gula Aren", type = "PURCHASE",
+        qtyChange = 30, stockAfter = 30, note = "Beli", timestamp = y2026 + 3000L
+      ),
+      com.kasirkupos.data.local.StockMovementEntity(
+        id = 4L, productId = 2L, productName = "Gula Aren", type = "SALE",
+        qtyChange = -8, stockAfter = 22, note = "Jual", timestamp = y2026 + 4000L
+      )
+    )
+
+    val snapshot = com.kasirkupos.util.StockMutationPdfHelper.buildSnapshot(
+      allMovements = movements,
+      products = products,
+      period = com.kasirkupos.util.StockMutationPeriod.TAHUN_INI,
+      filterType = com.kasirkupos.util.StockMutationFilterType.ALL,
+      referenceTimeMs = y2026
+    )
+
+    val productRows = com.kasirkupos.util.StockMutationPdfHelper.buildProductSummaryRows(snapshot.productSummaries)
+    assertEquals(2, productRows.size)
+    // Sorted by descending total volume (in + out): Gula Aren (38), Kopi Arabika (22)
+    assertEquals(1, productRows[0].no)
+    assertEquals("Gula Aren", productRows[0].summary.productName)
+    assertEquals("SKU-GUL", productRows[0].summary.sku)
+    assertEquals(2, productRows[0].summary.movementCount)
+    assertEquals(30, productRows[0].summary.totalIn)
+    assertEquals(8, productRows[0].summary.totalOut)
+    assertEquals(22, productRows[0].summary.netChange)
+    assertEquals(22, productRows[0].summary.currentStock)
+
+    assertEquals(2, productRows[1].no)
+    assertEquals("Kopi Arabika", productRows[1].summary.productName)
+    assertEquals(20, productRows[1].summary.totalIn)
+    assertEquals(2, productRows[1].summary.totalOut)
+    assertEquals(18, productRows[1].summary.netChange)
+    assertEquals(18, productRows[1].summary.currentStock)
+
+    assertEquals(snapshot.rows.size, productRows.sumOf { it.summary.movementCount })
+    assertEquals(snapshot.totalIn, productRows.sumOf { it.summary.totalIn })
+    assertEquals(snapshot.totalOut, productRows.sumOf { it.summary.totalOut })
+    assertEquals(snapshot.netChange, productRows.sumOf { it.summary.netChange })
+    assertEquals(
+      emptyList<com.kasirkupos.util.StockMutationProductLedgerRow>(),
+      com.kasirkupos.util.StockMutationPdfHelper.buildProductSummaryRows(emptyList())
+    )
+  }
 }

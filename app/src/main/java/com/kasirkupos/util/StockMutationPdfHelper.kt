@@ -14,7 +14,6 @@ import com.kasirkupos.data.local.ProductEntity
 import com.kasirkupos.data.local.StockMovementEntity
 import com.kasirkupos.data.local.StoreSettingsEntity
 import java.io.File
-import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,6 +54,11 @@ data class StockMutationProductSummary(
     val totalOut: Int,
     val netChange: Int,
     val movementCount: Int
+)
+
+data class StockMutationProductLedgerRow(
+    val no: Int,
+    val summary: StockMutationProductSummary
 )
 
 data class StockMutationReportSnapshot(
@@ -231,22 +235,36 @@ object StockMutationPdfHelper {
         )
     }
 
+    fun buildProductSummaryRows(
+        summaries: List<StockMutationProductSummary>
+    ): List<StockMutationProductLedgerRow> {
+        return summaries.mapIndexed { idx, summary ->
+            StockMutationProductLedgerRow(
+                no = idx + 1,
+                summary = summary
+            )
+        }
+    }
+
     fun generateStockMutationPdfFile(
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: StockMutationReportSnapshot
+        snapshot: StockMutationReportSnapshot,
+        summaryByProduct: Boolean = false
     ): File {
-        val safePeriod = snapshot.periodDetailLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").lowercase(Locale.US).take(32)
-        val outFile = File(
-            context.cacheDir,
-            "laporan_mutasi_stok_${safePeriod}_${formatDayKey(System.currentTimeMillis())}.pdf"
+        val safePeriod = snapshot.periodDetailLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").lowercase(Locale.US).take(28)
+        val modeSuffix = if (summaryByProduct) "_per_produk" else ""
+        val outFile = ReportPdfHelper.createUniqueReportPdfFile(
+            context = context,
+            prefix = "laporan_mutasi_stok_${safePeriod}${modeSuffix}"
         )
 
         val subtitle = buildList {
             add("Periode: ${snapshot.periodDetailLabel}")
             add("Produk: ${snapshot.productFilterLabel}")
             add("Jenis: ${snapshot.filterType.label}")
+            if (summaryByProduct) add("Mode: Rekap Per Produk")
             if (snapshot.searchQuery.isNotBlank()) add("Cari: \"${snapshot.searchQuery}\"")
             add("Dicetak oleh: $operatorName")
         }.joinToString(" • ")
@@ -257,13 +275,15 @@ object StockMutationPdfHelper {
             settings = settings,
             operatorName = operatorName,
             subtitle = subtitle,
-            snapshot = snapshot
+            snapshot = snapshot,
+            summaryByProduct = summaryByProduct
         )
         try {
             composer.renderAll()
-            FileOutputStream(outFile).use { fos -> pdf.writeTo(fos) }
+            ReportPdfHelper.writePdfDocumentAtomically(pdf, outFile)
         } finally {
             pdf.close()
+            composer.releaseBitmaps()
         }
         return outFile
     }
@@ -272,14 +292,22 @@ object StockMutationPdfHelper {
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: StockMutationReportSnapshot
+        snapshot: StockMutationReportSnapshot,
+        summaryByProduct: Boolean = false
     ) {
         try {
-            val file = generateStockMutationPdfFile(context, settings, operatorName, snapshot)
+            val file = generateStockMutationPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                snapshot = snapshot,
+                summaryByProduct = summaryByProduct
+            )
+            val modeJobSuffix = if (summaryByProduct) "_Per_Produk" else ""
             ReportPdfHelper.launchA4PdfPrintJob(
                 context = context,
                 pdfFile = file,
-                jobName = "Laporan_Mutasi_Stok_${snapshot.period.name}"
+                jobName = "Laporan_Mutasi_Stok_${snapshot.period.name}${modeJobSuffix}"
             )
         } catch (e: Exception) {
             Toast.makeText(context, "Gagal mencetak PDF mutasi stok: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -290,14 +318,22 @@ object StockMutationPdfHelper {
         context: Context,
         settings: StoreSettingsEntity,
         operatorName: String,
-        snapshot: StockMutationReportSnapshot
+        snapshot: StockMutationReportSnapshot,
+        summaryByProduct: Boolean = false
     ) {
         try {
-            val file = generateStockMutationPdfFile(context, settings, operatorName, snapshot)
+            val file = generateStockMutationPdfFile(
+                context = context,
+                settings = settings,
+                operatorName = operatorName,
+                snapshot = snapshot,
+                summaryByProduct = summaryByProduct
+            )
+            val modeLabel = if (summaryByProduct) " - Per Produk" else ""
             ReportPdfHelper.sharePdfFile(
                 context = context,
                 pdfFile = file,
-                subject = "Laporan Mutasi Stok (${snapshot.periodDetailLabel}) - ${settings.storeName}",
+                subject = "Laporan Mutasi Stok (${snapshot.periodDetailLabel}$modeLabel) - ${settings.storeName}",
                 chooserTitle = "Bagikan Laporan Mutasi Stok PDF"
             )
         } catch (e: Exception) {
@@ -323,16 +359,44 @@ object StockMutationPdfHelper {
         private val settings: StoreSettingsEntity,
         private val operatorName: String,
         private val subtitle: String,
-        private val snapshot: StockMutationReportSnapshot
+        private val snapshot: StockMutationReportSnapshot,
+        private val summaryByProduct: Boolean
     ) {
+        private val productRows: List<StockMutationProductLedgerRow> =
+            if (summaryByProduct) buildProductSummaryRows(snapshot.productSummaries) else emptyList()
+
+        // Product summary column widths summing to 531pt
+        private val prodColNo = 26f
+        private val prodColName = 205f
+        private val prodColCount = 44f
+        private val prodColIn = 64f
+        private val prodColOut = 64f
+        private val prodColNet = 64f
+        private val prodColCurrent = 64f
+
+        private val prodXNo = MARGIN_X
+        private val prodXName = prodXNo + prodColNo
+        private val prodXCount = prodXName + prodColName
+        private val prodXIn = prodXCount + prodColCount
+        private val prodXOut = prodXIn + prodColIn
+        private val prodXNet = prodXOut + prodColOut
+        private val prodXCurrent = prodXNet + prodColNet
+
         private var currentPage: PdfDocument.Page? = null
         private var canvas: Canvas? = null
         private var pageNumber = 0
         private var y = MARGIN_TOP
 
         private val printedTimestampText = formatReceiptFooterTimestamp(System.currentTimeMillis())
-        private val storeLogo: Bitmap? = loadBitmap(settings.storeLogoPath)
-        private val signatureBitmap: Bitmap? = loadBitmap(settings.signaturePath)
+        private var storeLogo: Bitmap? = loadBitmap(settings.storeLogoPath)
+        private var signatureBitmap: Bitmap? = loadBitmap(settings.signaturePath)
+
+        fun releaseBitmaps() {
+            runCatching { storeLogo?.takeIf { !it.isRecycled }?.recycle() }
+            runCatching { signatureBitmap?.takeIf { !it.isRecycled }?.recycle() }
+            storeLogo = null
+            signatureBitmap = null
+        }
 
         private val colorPrimary = Color.rgb(11, 110, 79)
         private val colorInk = Color.rgb(15, 23, 42)
@@ -431,18 +495,34 @@ object StockMutationPdfHelper {
         fun renderAll() {
             newPage(fullHeader = true)
             drawSummaryStrip()
-            drawSectionLabel("Riwayat Mutasi Stok (${snapshot.rows.size} Aktivitas • ${snapshot.productSummaries.size} Produk)")
-            drawTableHeader()
 
-            if (snapshot.rows.isEmpty()) {
-                drawEmptyTableRow()
-            } else {
-                snapshot.rows.forEachIndexed { idx, row ->
-                    drawRow(row, isEven = idx % 2 == 1)
+            if (summaryByProduct) {
+                drawSectionLabel("Rekap Mutasi Per Produk (${productRows.size} Produk • ${snapshot.rows.size} Aktivitas)")
+                drawProductTableHeader()
+                if (productRows.isEmpty()) {
+                    drawEmptyTableRow(forProduct = true)
+                } else {
+                    productRows.forEachIndexed { idx, row ->
+                        drawProductRow(row, isEven = idx % 2 == 1)
+                    }
                 }
+                drawProductTotalsRow()
+                drawProductNotes()
+            } else {
+                drawSectionLabel("Riwayat Mutasi Stok (${snapshot.rows.size} Aktivitas • ${snapshot.productSummaries.size} Produk)")
+                drawTableHeader()
+
+                if (snapshot.rows.isEmpty()) {
+                    drawEmptyTableRow(forProduct = false)
+                } else {
+                    snapshot.rows.forEachIndexed { idx, row ->
+                        drawRow(row, isEven = idx % 2 == 1)
+                    }
+                }
+
+                drawTotalsRow()
             }
 
-            drawTotalsRow()
             drawSignatureFooter()
             finishCurrentPage()
         }
@@ -464,7 +544,8 @@ object StockMutationPdfHelper {
             val footerY = PAGE_HEIGHT_PT - 18f
             c.drawLine(MARGIN_X, footerY - 12f, X_RIGHT, footerY - 12f, gridLinePaint)
             c.drawText(printedTimestampText, MARGIN_X, footerY, mutedPaint)
-            drawRightText(c, "Laporan Mutasi Stok • Halaman $pageNumber", X_RIGHT, footerY, mutedPaint)
+            val footerTitle = if (summaryByProduct) "Laporan Mutasi Stok (Per Produk)" else "Laporan Mutasi Stok"
+            drawRightText(c, "$footerTitle • Halaman $pageNumber", X_RIGHT, footerY, mutedPaint)
             pdf.finishPage(page)
             currentPage = null
             canvas = null
@@ -481,15 +562,21 @@ object StockMutationPdfHelper {
         private fun drawFullHeader() {
             val c = canvas ?: return
             var textLeftX = MARGIN_X
-            if (storeLogo != null) {
+            val logo = storeLogo
+            if (logo != null && !logo.isRecycled) {
                 val logoSize = 36f
-                c.drawBitmap(storeLogo, null, RectF(MARGIN_X, y - 2f, MARGIN_X + logoSize, y - 2f + logoSize), null)
+                c.drawBitmap(logo, null, RectF(MARGIN_X, y - 2f, MARGIN_X + logoSize, y - 2f + logoSize), null)
                 textLeftX += logoSize + 10f
             }
 
             c.drawText(settings.storeName.uppercase(Locale.getDefault()), textLeftX, y + 10f, storeNamePaint)
             c.drawText("LAPORAN MUTASI STOK", X_RIGHT, y + 10f, docTitlePaint)
-            c.drawText("Kartu Stok & Rekap Pergerakan Barang", X_RIGHT, y + 21f, docSubTitleRightPaint)
+            val rightSubTitle = if (summaryByProduct) {
+                "Rekap Mutasi Stok Per Produk"
+            } else {
+                "Kartu Stok & Rekap Pergerakan Barang"
+            }
+            c.drawText(rightSubTitle, X_RIGHT, y + 21f, docSubTitleRightPaint)
 
             var leftY = y + 21f
             if (settings.tagline.isNotBlank()) {
@@ -519,7 +606,12 @@ object StockMutationPdfHelper {
 
         private fun drawContinuationHeader() {
             val c = canvas ?: return
-            c.drawText("${settings.storeName} — LAPORAN MUTASI STOK (Lanjutan)", MARGIN_X, y + 8f, subtitlePaint)
+            val contTitle = if (summaryByProduct) {
+                "LAPORAN MUTASI STOK - PER PRODUK (Lanjutan)"
+            } else {
+                "LAPORAN MUTASI STOK (Lanjutan)"
+            }
+            c.drawText("${settings.storeName} — $contTitle", MARGIN_X, y + 8f, subtitlePaint)
             drawRightText(c, snapshot.periodDetailLabel, X_RIGHT, y + 8f, mutedPaint)
             y += 14f
             c.drawLine(MARGIN_X, y, X_RIGHT, y, borderStrokePaint)
@@ -542,7 +634,11 @@ object StockMutationPdfHelper {
                     "$netPrefix${formatStockCount(snapshot.netChange)}",
                     if (snapshot.netChange >= 0) colorPrimary else colorDanger
                 ),
-                Triple("JUMLAH AKTIVITAS", "${snapshot.rows.size} Baris", colorInk)
+                Triple(
+                    if (summaryByProduct) "JUMLAH PRODUK" else "JUMLAH AKTIVITAS",
+                    if (summaryByProduct) "${productRows.size} Produk" else "${snapshot.rows.size} Baris",
+                    colorInk
+                )
             )
 
             items.forEachIndexed { idx, (label, value, color) ->
@@ -607,20 +703,183 @@ object StockMutationPdfHelper {
             }
         }
 
-        private fun drawEmptyTableRow() {
+        private fun drawEmptyTableRow(forProduct: Boolean) {
             val rowH = 34f
-            ensureSpace(rowH) { drawTableHeader() }
+            ensureSpace(rowH) {
+                if (forProduct) drawProductTableHeader() else drawTableHeader()
+            }
             val c = canvas ?: return
             c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, zebraFillPaint)
             c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, borderStrokePaint)
+            val emptyMessage = if (forProduct) {
+                "Belum ada rekap mutasi per produk pada periode dan filter yang dipilih."
+            } else {
+                "Belum ada mutasi stok pada periode dan filter yang dipilih."
+            }
             drawCenteredText(
                 c,
-                "Belum ada mutasi stok pada periode dan filter yang dipilih.",
+                emptyMessage,
                 MARGIN_X + CONTENT_WIDTH / 2f,
                 y + 20f,
                 mutedPaint
             )
             y += rowH
+        }
+
+        private fun drawProductTableHeader() {
+            ensureSpace(24f)
+            val c = canvas ?: return
+            val rowH = 22f
+            c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, headerBarPaint)
+
+            drawCenteredText(c, "No", prodXNo + prodColNo / 2f, y + 14f, thPaint)
+            c.drawText("Produk / SKU / Satuan", prodXName + 5f, y + 14f, thPaint)
+            drawCenteredText(c, "Jml", prodXCount + prodColCount / 2f, y + 14f, thPaint)
+            drawRightText(c, "Masuk", prodXIn + prodColIn - 5f, y + 14f, thPaint)
+            drawRightText(c, "Keluar", prodXOut + prodColOut - 5f, y + 14f, thPaint)
+            drawRightText(c, "Selisih", prodXNet + prodColNet - 5f, y + 14f, thPaint)
+            drawRightText(c, "Stok Kini", prodXCurrent + prodColCurrent - 5f, y + 14f, thPaint)
+
+            val headerSep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(70, 255, 255, 255)
+                strokeWidth = 0.6f
+            }
+            listOf(prodXName, prodXCount, prodXIn, prodXOut, prodXNet, prodXCurrent).forEach { sx ->
+                c.drawLine(sx, y, sx, y + rowH, headerSep)
+            }
+            y += rowH
+        }
+
+        private fun drawProductVerticalGrid(c: Canvas, topY: Float, bottomY: Float) {
+            listOf(prodXNo, prodXName, prodXCount, prodXIn, prodXOut, prodXNet, prodXCurrent, X_RIGHT).forEach { sx ->
+                c.drawLine(sx, topY, sx, bottomY, gridLinePaint)
+            }
+        }
+
+        private fun drawProductRow(row: StockMutationProductLedgerRow, isEven: Boolean) {
+            val item = row.summary
+            val maxW = prodColName - 10f
+            val nameLines = ReceiptPdfHelper.wrapTextByWidth(item.productName.ifBlank { "-" }, maxW) {
+                bodyBoldPaint.measureText(it)
+            }
+            val metaText = buildList {
+                if (item.sku.isNotBlank()) add("SKU: ${item.sku}")
+                if (item.unit.isNotBlank()) add("Satuan: ${item.unit}")
+            }.joinToString(" • ")
+            val metaLines = if (metaText.isNotBlank()) {
+                ReceiptPdfHelper.wrapTextByWidth(metaText, maxW) { metaPaint.measureText(it) }
+            } else {
+                emptyList()
+            }
+
+            val textBlockH = nameLines.size * 9.5f + metaLines.size * 8.5f + 9f
+            val rowH = maxOf(22f, textBlockH)
+            ensureSpace(rowH) { drawProductTableHeader() }
+
+            val c = canvas ?: return
+            if (isEven) c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, zebraFillPaint)
+            drawProductVerticalGrid(c, y, y + rowH)
+            c.drawLine(MARGIN_X, y + rowH, X_RIGHT, y + rowH, gridLinePaint)
+
+            drawCenteredText(c, row.no.toString(), prodXNo + prodColNo / 2f, y + 12.5f, bodyPaint)
+
+            var ty = y + 10.5f
+            nameLines.forEach { line ->
+                c.drawText(line, prodXName + 5f, ty, bodyBoldPaint)
+                ty += 9.5f
+            }
+            metaLines.forEach { line ->
+                c.drawText(line, prodXName + 5f, ty, metaPaint)
+                ty += 8.5f
+            }
+
+            drawCenteredText(c, item.movementCount.toString(), prodXCount + prodColCount / 2f, y + 12.5f, monoPaint)
+
+            val inPaint = if (item.totalIn > 0) Paint(monoBoldPaint).apply { color = colorPrimary } else mutedPaint
+            drawRightText(
+                c,
+                if (item.totalIn > 0) "+${formatStockCount(item.totalIn)}" else "-",
+                prodXIn + prodColIn - 5f,
+                y + 12.5f,
+                inPaint
+            )
+
+            val outPaint = if (item.totalOut > 0) Paint(monoBoldPaint).apply { color = colorDanger } else mutedPaint
+            drawRightText(
+                c,
+                if (item.totalOut > 0) "-${formatStockCount(item.totalOut)}" else "-",
+                prodXOut + prodColOut - 5f,
+                y + 12.5f,
+                outPaint
+            )
+
+            val netSign = if (item.netChange > 0) "+" else ""
+            val netPaint = Paint(monoBoldPaint).apply {
+                color = if (item.netChange >= 0) colorPrimary else colorDanger
+            }
+            drawRightText(
+                c,
+                "$netSign${formatStockCount(item.netChange)}",
+                prodXNet + prodColNet - 5f,
+                y + 12.5f,
+                netPaint
+            )
+
+            drawRightText(
+                c,
+                formatStockCount(item.currentStock),
+                prodXCurrent + prodColCurrent - 5f,
+                y + 12.5f,
+                monoBoldPaint
+            )
+
+            y += rowH
+        }
+
+        private fun drawProductTotalsRow() {
+            val rowH = 22f
+            ensureSpace(rowH + 10f) { drawProductTableHeader() }
+            val c = canvas ?: return
+            c.drawRect(MARGIN_X, y, X_RIGHT, y + rowH, totalFillPaint)
+            c.drawLine(MARGIN_X, y, X_RIGHT, y, doubleLinePaint)
+            drawProductVerticalGrid(c, y, y + rowH)
+
+            c.drawText("TOTAL PERGERAKAN STOK", prodXName + 5f, y + 14f, bodyBoldPaint)
+            drawCenteredText(c, snapshot.rows.size.toString(), prodXCount + prodColCount / 2f, y + 14f, monoBoldPaint)
+
+            val inPaint = Paint(monoBoldPaint).apply { color = colorPrimary }
+            val outPaint = Paint(monoBoldPaint).apply { color = colorDanger }
+            drawRightText(c, "+${formatStockCount(snapshot.totalIn)}", prodXIn + prodColIn - 5f, y + 14f, inPaint)
+            drawRightText(c, "-${formatStockCount(snapshot.totalOut)}", prodXOut + prodColOut - 5f, y + 14f, outPaint)
+
+            val netSign = if (snapshot.netChange > 0) "+" else ""
+            val netPaint = Paint(monoBoldPaint).apply {
+                color = if (snapshot.netChange >= 0) colorPrimary else colorDanger
+            }
+            drawRightText(c, "$netSign${formatStockCount(snapshot.netChange)}", prodXNet + prodColNet - 5f, y + 14f, netPaint)
+            drawRightText(c, "-", prodXCurrent + prodColCurrent - 5f, y + 14f, mutedPaint)
+
+            c.drawLine(MARGIN_X, y + rowH, X_RIGHT, y + rowH, doubleLinePaint)
+            c.drawLine(MARGIN_X, y + rowH + 2.2f, X_RIGHT, y + rowH + 2.2f, doubleLinePaint)
+            y += rowH + 10f
+        }
+
+        private fun drawProductNotes() {
+            ensureSpace(24f)
+            val c = canvas ?: return
+            c.drawText(
+                "Catatan: Laporan diperingkas per produk dan diurutkan berdasarkan total volume mutasi (Masuk + Keluar) terbesar.",
+                MARGIN_X,
+                y + 8f,
+                metaPaint
+            )
+            c.drawText(
+                "Kolom Stok Kini menampilkan stok terbaru produk pada katalog inventori saat laporan dicetak.",
+                MARGIN_X,
+                y + 17f,
+                metaPaint
+            )
+            y += 26f
         }
 
         private fun drawRow(row: StockMutationRow, isEven: Boolean) {
@@ -712,11 +971,12 @@ object StockMutationPdfHelper {
             drawCenteredText(c, "Dibuat Oleh,", leftCenterX, y + 20f, bodyPaint)
             drawCenteredText(c, "Mengetahui / Pemilik,", rightCenterX, y + 20f, bodyPaint)
 
-            if (signatureBitmap != null) {
+            val sig = signatureBitmap
+            if (sig != null && !sig.isRecycled) {
                 val sigW = 86f
                 val sigH = 30f
                 c.drawBitmap(
-                    signatureBitmap,
+                    sig,
                     null,
                     RectF(rightCenterX - sigW / 2f, y + 24f, rightCenterX + sigW / 2f, y + 24f + sigH),
                     null

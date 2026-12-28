@@ -92,7 +92,10 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
     var showPdfPreview by remember { mutableStateOf(false) }
     var previewPdfFile by remember { mutableStateOf<File?>(null) }
     var isGeneratingPdf by remember { mutableStateOf(false) }
+    var isExportingPdf by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
+    var previewRequestId by remember { mutableIntStateOf(0) }
+    var previewProductMode by remember { mutableStateOf(false) }
 
     val referenceTimeMs = when (selectedPeriod) {
         StockMutationPeriod.HARI_INI -> selectedDayMillis
@@ -145,6 +148,8 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
         )
         Spacer(Modifier.height(8.dp))
 
+        val isProductTab = selectedTab == 1
+
         // Action bar: Icon-only Preview PDF, Print PDF, Share PDF, Filter (Search)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -153,9 +158,14 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
         ) {
             FilledIconButton(
                 onClick = {
-                    showPdfPreview = true
-                    isGeneratingPdf = true
+                    val reqId = previewRequestId + 1
+                    previewRequestId = reqId
+                    val productMode = isProductTab
+                    previewProductMode = productMode
+                    previewPdfFile = null
                     pdfError = null
+                    isGeneratingPdf = true
+                    showPdfPreview = true
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
@@ -163,13 +173,16 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
                                     context = context,
                                     settings = settings,
                                     operatorName = operatorName,
-                                    snapshot = snapshot
+                                    snapshot = snapshot,
+                                    summaryByProduct = productMode
                                 )
                             }
                         }
-                        isGeneratingPdf = false
-                        result.onSuccess { previewPdfFile = it }
-                            .onFailure { pdfError = it.message ?: "Gagal membuat PDF mutasi stok" }
+                        if (previewRequestId == reqId && showPdfPreview) {
+                            isGeneratingPdf = false
+                            result.onSuccess { previewPdfFile = it }
+                                .onFailure { pdfError = it.message ?: "Gagal membuat PDF mutasi stok" }
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -182,13 +195,36 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
             }
             FilledTonalIconButton(
                 onClick = {
-                    StockMutationPdfHelper.printStockMutationPdf(
-                        context = context,
-                        settings = settings,
-                        operatorName = operatorName,
-                        snapshot = snapshot
-                    )
+                    if (isExportingPdf) return@FilledTonalIconButton
+                    isExportingPdf = true
+                    val productMode = isProductTab
+                    val snap = snapshot
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                StockMutationPdfHelper.generateStockMutationPdfFile(
+                                    context = context,
+                                    settings = settings,
+                                    operatorName = operatorName,
+                                    snapshot = snap,
+                                    summaryByProduct = productMode
+                                )
+                            }
+                        }
+                        isExportingPdf = false
+                        result.onSuccess { file ->
+                            val modeJobSuffix = if (productMode) "_Per_Produk" else ""
+                            ReportPdfHelper.launchA4PdfPrintJob(
+                                context = context,
+                                pdfFile = file,
+                                jobName = "Laporan_Mutasi_Stok_${snap.period.name}$modeJobSuffix"
+                            )
+                        }.onFailure { err ->
+                            viewModel.emitMessage("Gagal mencetak PDF mutasi stok: ${err.message}")
+                        }
+                    }
                 },
+                enabled = !isExportingPdf,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -199,13 +235,37 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
             }
             FilledTonalIconButton(
                 onClick = {
-                    StockMutationPdfHelper.shareStockMutationPdf(
-                        context = context,
-                        settings = settings,
-                        operatorName = operatorName,
-                        snapshot = snapshot
-                    )
+                    if (isExportingPdf) return@FilledTonalIconButton
+                    isExportingPdf = true
+                    val productMode = isProductTab
+                    val snap = snapshot
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                StockMutationPdfHelper.generateStockMutationPdfFile(
+                                    context = context,
+                                    settings = settings,
+                                    operatorName = operatorName,
+                                    snapshot = snap,
+                                    summaryByProduct = productMode
+                                )
+                            }
+                        }
+                        isExportingPdf = false
+                        result.onSuccess { file ->
+                            val modeLabel = if (productMode) " - Per Produk" else ""
+                            ReportPdfHelper.sharePdfFile(
+                                context = context,
+                                pdfFile = file,
+                                subject = "Laporan Mutasi Stok (${snap.periodDetailLabel}$modeLabel) - ${settings.storeName}",
+                                chooserTitle = "Bagikan Laporan Mutasi Stok PDF"
+                            )
+                        }.onFailure { err ->
+                            viewModel.emitMessage("Gagal membagikan PDF mutasi stok: ${err.message}")
+                        }
+                    }
                 },
+                enabled = !isExportingPdf,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -384,25 +444,34 @@ fun LaporanMutasiStokScreen(viewModel: PosViewModel) {
     }
 
     if (showPdfPreview) {
+        val modeSubtitle = if (previewProductMode) " • Per Produk" else ""
+        val modeJobSuffix = if (previewProductMode) "_Per_Produk" else ""
+        val modeSubjectSuffix = if (previewProductMode) " - Per Produk" else ""
         PdfPreviewDialog(
-            title = "Laporan Mutasi Stok",
-            subtitle = "${snapshot.periodDetailLabel} • ${snapshot.productFilterLabel}",
+            title = if (previewProductMode) "Mutasi Stok (Per Produk)" else "Laporan Mutasi Stok",
+            subtitle = "${snapshot.periodDetailLabel} • ${snapshot.productFilterLabel}$modeSubtitle",
             pdfFile = previewPdfFile,
             isGenerating = isGeneratingPdf,
             errorMessage = pdfError,
-            onDismiss = { showPdfPreview = false },
+            onDismiss = {
+                previewRequestId += 1
+                showPdfPreview = false
+                previewPdfFile = null
+                isGeneratingPdf = false
+                pdfError = null
+            },
             onPrint = { file ->
                 ReportPdfHelper.launchA4PdfPrintJob(
                     context = context,
                     pdfFile = file,
-                    jobName = "Laporan_Mutasi_Stok_${snapshot.period.name}"
+                    jobName = "Laporan_Mutasi_Stok_${snapshot.period.name}$modeJobSuffix"
                 )
             },
             onShare = { file ->
                 ReportPdfHelper.sharePdfFile(
                     context = context,
                     pdfFile = file,
-                    subject = "Laporan Mutasi Stok (${snapshot.periodDetailLabel}) - ${settings.storeName}",
+                    subject = "Laporan Mutasi Stok (${snapshot.periodDetailLabel}$modeSubjectSuffix) - ${settings.storeName}",
                     chooserTitle = "Bagikan Laporan Mutasi Stok PDF"
                 )
             }

@@ -1,6 +1,8 @@
 package com.kasirkupos.util
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -726,12 +729,67 @@ object ReportPdfHelper {
         }
     }
 
+    internal fun createUniqueReportPdfFile(context: Context, prefix: String): File {
+        val reportsDir = File(context.cacheDir, "pdf_reports").apply { mkdirs() }
+        cleanupOldReportPdfFiles(reportsDir)
+        val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_-]"), "_").trim('_').ifBlank { "laporan" }.take(64)
+        val stamp = "${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFFFL}"
+        return File(reportsDir, "${safePrefix}_${stamp}.pdf")
+    }
+
+    internal fun writePdfDocumentAtomically(pdf: PdfDocument, outFile: File) {
+        val parent = outFile.parentFile ?: error("Folder penyimpanan PDF tidak tersedia")
+        parent.mkdirs()
+        val tmpFile = File(parent, "${outFile.name}.tmp")
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                pdf.writeTo(fos)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
+        }
+    }
+
+    private fun cleanupOldReportPdfFiles(reportsDir: File) {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val files = reportsDir.listFiles { f ->
+                f.isFile && (f.name.endsWith(".pdf") || f.name.endsWith(".tmp"))
+            } ?: return@runCatching
+            // Keep the 15 newest files and avoid deleting recent files still in use by Print/Share
+            files.sortedByDescending { it.lastModified() }
+                .drop(15)
+                .forEach { file ->
+                    if (now - file.lastModified() > 30L * 60L * 1000L) {
+                        file.delete()
+                    }
+                }
+        }
+    }
+
+    private tailrec fun Context.findActivityOrSelf(): Context = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext?.findActivityOrSelf() ?: this
+        else -> this
+    }
+
     internal fun sharePdfFile(
         context: Context,
         pdfFile: File,
         subject: String,
         chooserTitle: String
     ) {
+        if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            Toast.makeText(context, "File PDF tidak ditemukan atau kosong", Toast.LENGTH_SHORT).show()
+            return
+        }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pdfFile)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
@@ -747,13 +805,21 @@ object ReportPdfHelper {
         pdfFile: File,
         jobName: String
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        val targetFile = File(pdfFile.absolutePath)
+        if (!targetFile.exists() || targetFile.length() == 0L) {
+            Toast.makeText(context, "File PDF tidak ditemukan atau kosong", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val printHost = context.findActivityOrSelf()
+        val printManager = printHost.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            ?: context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
             Toast.makeText(context, "Layanan cetak sistem tidak tersedia", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val pageCount = countPdfPagesEstimate(pdfFile)
+        val pageCount = countPdfPagesEstimate(targetFile)
         val printAttributes = PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
@@ -771,7 +837,11 @@ object ReportPdfHelper {
                     callback.onLayoutCancelled()
                     return
                 }
-                val info = PrintDocumentInfo.Builder(pdfFile.name)
+                if (!targetFile.exists() || targetFile.length() == 0L) {
+                    callback.onLayoutFailed("File PDF tidak ditemukan atau kosong")
+                    return
+                }
+                val info = PrintDocumentInfo.Builder(targetFile.name)
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                     .setPageCount(pageCount)
                     .build()
@@ -789,28 +859,45 @@ object ReportPdfHelper {
                         callback.onWriteCancelled()
                         return
                     }
-                    pdfFile.inputStream().use { input ->
+                    if (!targetFile.exists() || targetFile.length() == 0L) {
+                        callback.onWriteFailed("File PDF tidak ditemukan atau kosong")
+                        return
+                    }
+                    targetFile.inputStream().use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
                             input.copyTo(output)
+                            output.flush()
                         }
                     }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
-                    callback.onWriteFailed(e.message)
+                    callback.onWriteFailed(e.message ?: "Gagal menulis data cetak PDF")
                 }
             }
         }
 
-        printManager.print(jobName, adapter, printAttributes)
+        runCatching {
+            printManager.print(jobName, adapter, printAttributes)
+        }.onFailure { err ->
+            Toast.makeText(context, "Gagal membuka cetak PDF: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun countPdfPagesEstimate(pdfFile: File): Int {
-        // PdfDocument writes /Type /Page for each page; fallback to PAGE_COUNT_UNKNOWN
+        if (!pdfFile.exists() || pdfFile.length() == 0L) return PrintDocumentInfo.PAGE_COUNT_UNKNOWN
         return runCatching {
-            val content = pdfFile.readBytes().toString(Charsets.ISO_8859_1)
-            val count = Regex("/Type\\s*/Page\\b").findAll(content).count()
-            if (count > 0) count else PrintDocumentInfo.PAGE_COUNT_UNKNOWN
-        }.getOrDefault(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount > 0) renderer.pageCount else PrintDocumentInfo.PAGE_COUNT_UNKNOWN
+                }
+            }
+        }.getOrElse {
+            runCatching {
+                val content = pdfFile.readBytes().toString(Charsets.ISO_8859_1)
+                val count = Regex("/Type\\s*/Page\\b").findAll(content).count()
+                if (count > 0) count else PrintDocumentInfo.PAGE_COUNT_UNKNOWN
+            }.getOrDefault(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+        }
     }
 
     private fun writePaginatedReportPdf(
@@ -831,9 +918,7 @@ object ReportPdfHelper {
             composer.startFirstPage()
             render(composer)
             composer.finishCurrentPage()
-            FileOutputStream(outFile).use { fos ->
-                pdf.writeTo(fos)
-            }
+            writePdfDocumentAtomically(pdf, outFile)
         } finally {
             pdf.close()
         }

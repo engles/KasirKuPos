@@ -14,7 +14,6 @@ import com.kasirkupos.data.local.CashFlowEntity
 import com.kasirkupos.data.local.CashboxEntity
 import com.kasirkupos.data.local.StoreSettingsEntity
 import java.io.File
-import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -244,9 +243,9 @@ object CashFlowPdfHelper {
         val safePeriod = snapshot.period.name.lowercase(Locale.US)
         val safeBox = snapshot.cashboxLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
         val modeSuffix = if (summaryByCategory) "_per_kategori" else ""
-        val outFile = File(
-            context.cacheDir,
-            "laporan_arus_kas_${safePeriod}${modeSuffix}_${safeBox}_${formatDayKey(System.currentTimeMillis())}.pdf"
+        val outFile = ReportPdfHelper.createUniqueReportPdfFile(
+            context = context,
+            prefix = "laporan_arus_kas_${safePeriod}${modeSuffix}_${safeBox}"
         )
 
         val typeLabel = when (snapshot.filterType) {
@@ -275,11 +274,10 @@ object CashFlowPdfHelper {
         )
         try {
             composer.renderAll()
-            FileOutputStream(outFile).use { fos ->
-                pdf.writeTo(fos)
-            }
+            ReportPdfHelper.writePdfDocumentAtomically(pdf, outFile)
         } finally {
             pdf.close()
+            composer.releaseBitmaps()
         }
         return outFile
     }
@@ -384,8 +382,15 @@ object CashFlowPdfHelper {
         private var y = MARGIN_TOP
 
         private val printedTimestampText = formatReceiptFooterTimestamp(System.currentTimeMillis())
-        private val storeLogo: Bitmap? = loadBitmap(settings.storeLogoPath)
-        private val signatureBitmap: Bitmap? = loadBitmap(settings.signaturePath)
+        private var storeLogo: Bitmap? = loadBitmap(settings.storeLogoPath)
+        private var signatureBitmap: Bitmap? = loadBitmap(settings.signaturePath)
+
+        fun releaseBitmaps() {
+            runCatching { storeLogo?.takeIf { !it.isRecycled }?.recycle() }
+            runCatching { signatureBitmap?.takeIf { !it.isRecycled }?.recycle() }
+            storeLogo = null
+            signatureBitmap = null
+        }
 
         // Palette matching ReportPdfHelper & accounting clarity
         private val colorPrimary = Color.rgb(11, 110, 79)     // Deep Emerald #0B6E4F
@@ -580,9 +585,10 @@ object CashFlowPdfHelper {
         private fun drawFullHeader() {
             val c = canvas ?: return
             var textLeftX = MARGIN_X
-            if (storeLogo != null) {
+            val logo = storeLogo
+            if (logo != null && !logo.isRecycled) {
                 val logoSize = 36f
-                c.drawBitmap(storeLogo, null, RectF(MARGIN_X, y - 2f, MARGIN_X + logoSize, y - 2f + logoSize), null)
+                c.drawBitmap(logo, null, RectF(MARGIN_X, y - 2f, MARGIN_X + logoSize, y - 2f + logoSize), null)
                 textLeftX += logoSize + 10f
             }
 
@@ -1067,11 +1073,12 @@ object CashFlowPdfHelper {
             drawCenteredText(c, "Dibuat Oleh,", leftCenterX, y + 20f, bodyPaint)
             drawCenteredText(c, "Mengetahui / Pemilik,", rightCenterX, y + 20f, bodyPaint)
 
-            if (signatureBitmap != null) {
+            val sig = signatureBitmap
+            if (sig != null && !sig.isRecycled) {
                 val sigW = 86f
                 val sigH = 30f
                 c.drawBitmap(
-                    signatureBitmap,
+                    sig,
                     null,
                     RectF(rightCenterX - sigW / 2f, y + 24f, rightCenterX + sigW / 2f, y + 24f + sigH),
                     null

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -52,30 +53,55 @@ fun PdfPreviewDialog(
     onPrint: (File) -> Unit,
     onShare: (File) -> Unit
 ) {
-    var pageCount by remember(pdfFile) { mutableIntStateOf(0) }
-    var currentPageIndex by remember(pdfFile) { mutableIntStateOf(0) }
+    val fileKey = pdfFile?.let { "${it.absolutePath}|${it.lastModified()}|${it.length()}" }
+    var pageCount by remember(fileKey) { mutableIntStateOf(0) }
+    var currentPageIndex by remember(fileKey) { mutableIntStateOf(0) }
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isRenderingPage by remember { mutableStateOf(false) }
-    var renderError by remember(pdfFile) { mutableStateOf<String?>(null) }
+    var renderError by remember(fileKey) { mutableStateOf<String?>(null) }
 
-    var zoom by remember(pdfFile, currentPageIndex) { mutableFloatStateOf(1f) }
-    var panOffset by remember(pdfFile, currentPageIndex) { mutableStateOf(Offset.Zero) }
+    var zoom by remember(fileKey, currentPageIndex) { mutableFloatStateOf(1f) }
+    var panOffset by remember(fileKey, currentPageIndex) { mutableStateOf(Offset.Zero) }
 
     // Render current page using Android PdfRenderer safely off the main thread
-    LaunchedEffect(pdfFile, currentPageIndex) {
-        if (pdfFile == null || !pdfFile.exists()) {
+    LaunchedEffect(fileKey, currentPageIndex, isGenerating) {
+        if (isGenerating || pdfFile == null) {
+            if (isGenerating) {
+                isRenderingPage = false
+                renderError = null
+            }
+            val old = renderedBitmap
             renderedBitmap = null
             pageCount = 0
+            if (old != null && !old.isRecycled) {
+                old.recycle()
+            }
+            return@LaunchedEffect
+        }
+        if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            val old = renderedBitmap
+            renderedBitmap = null
+            pageCount = 0
+            isRenderingPage = false
+            renderError = "File PDF tidak ditemukan atau kosong"
+            if (old != null && !old.isRecycled) {
+                old.recycle()
+            }
             return@LaunchedEffect
         }
         isRenderingPage = true
         renderError = null
+        val targetPath = pdfFile.absolutePath
         val result = withContext(Dispatchers.IO) {
             var pfd: ParcelFileDescriptor? = null
             var renderer: PdfRenderer? = null
             var page: PdfRenderer.Page? = null
             try {
-                pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                val targetFile = File(targetPath)
+                if (!targetFile.exists() || targetFile.length() == 0L) {
+                    return@withContext Triple<Bitmap?, Int, String?>(null, 0, "File PDF tidak ditemukan atau kosong")
+                }
+                pfd = ParcelFileDescriptor.open(targetFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 renderer = PdfRenderer(pfd)
                 val total = renderer.pageCount
                 if (total <= 0) {
@@ -98,6 +124,11 @@ fun PdfPreviewDialog(
                 runCatching { renderer?.close() }
                 runCatching { pfd?.close() }
             }
+        }
+        if (!isActive) {
+            val unused = result.first
+            if (unused != null && !unused.isRecycled) unused.recycle()
+            return@LaunchedEffect
         }
         val old = renderedBitmap
         renderedBitmap = result.first
@@ -354,6 +385,12 @@ fun PdfPreviewDialog(
 
                 // Bottom action dock
                 HorizontalDivider()
+                val activeActionEnabled = pdfFile != null &&
+                    !isGenerating &&
+                    errorMessage == null &&
+                    renderError == null &&
+                    pdfFile.exists() &&
+                    pdfFile.length() > 0L
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -363,7 +400,7 @@ fun PdfPreviewDialog(
                 ) {
                     Button(
                         onClick = { pdfFile?.let(onPrint) },
-                        enabled = pdfFile != null && !isGenerating && errorMessage == null,
+                        enabled = activeActionEnabled,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -375,7 +412,7 @@ fun PdfPreviewDialog(
                     }
                     FilledTonalButton(
                         onClick = { pdfFile?.let(onShare) },
-                        enabled = pdfFile != null && !isGenerating && errorMessage == null,
+                        enabled = activeActionEnabled,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
